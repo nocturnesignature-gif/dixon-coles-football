@@ -8,6 +8,7 @@ from flask import Flask, jsonify
 
 app = Flask(__name__)
 POLICY = 'latest_recorded_pre_kickoff_forecast_v1'
+POST_FIX_SUFFIX = '-home-advantage-fix-v1'
 
 def read_view(name, order):
     base = os.environ.get('SUPABASE_URL', '').rstrip('/')
@@ -54,10 +55,13 @@ def no_store(response):
 @app.get('/api/quality')
 def quality():
     try:
-        samples = read_view('football_quality_samples_deduplicated_v1', 'forecast_id.asc')
-        if len(samples) != len({r['event_id'] for r in samples}):
+        all_samples = read_view('football_quality_samples_deduplicated_v1', 'forecast_id.asc')
+        if len(all_samples) != len({r['event_id'] for r in all_samples}):
             raise ValueError('duplicate_events_in_deduplicated_source')
         raw = read_view('football_quality_samples_v1', 'forecast_id.asc')
+        samples = [r for r in all_samples if str(r.get('model_version') or '').endswith(POST_FIX_SUFFIX)]
+        if not samples:
+            raise ValueError('no_post_fix_samples')
         cohorts = read_view('football_quality_metrics_by_cohort_v1', 'model_cohort.asc,competition.asc')
         summary = [summarize(samples, 'overall', 'all')]
         for scope in ('competition', 'model'):
@@ -75,8 +79,9 @@ def quality():
             rows = [r for r in samples if (r.get('model_cohort') or 'legacy_no_generator') == cohort]
             cohort_summary.append(dict(summarize(rows, 'cohort', cohort), model_cohort=cohort))
         normalized_samples = [dict(r, selection_policy=POLICY) for r in samples]
-        counts = {'evaluated_forecasts': len(samples), 'distinct_matches': len(samples), 'model_versions': len({r['model_version'] for r in samples}), 'excluded_forecasts': len(raw) - len(samples), 'raw_evaluated_forecasts': len(raw)}
-        return jsonify(ok=True, status='experimental_unvalidated', calibration_validated=False, counts=counts, summary=summary, cohorts=cohorts, cohort_summary=cohort_summary, samples=normalized_samples, selection_policy=POLICY, probabilities='raw', limitations=[
+        counts = {'evaluated_forecasts': len(samples), 'distinct_matches': len(samples), 'model_versions': len({r['model_version'] for r in samples}), 'excluded_forecasts': len(raw) - len(samples), 'raw_evaluated_forecasts': len(raw), 'pre_fix_excluded_matches': len(all_samples) - len(samples)}
+        return jsonify(ok=True, status='experimental_unvalidated', calibration_validated=False, post_fix_filter=POST_FIX_SUFFIX, counts=counts, summary=summary, cohorts=cohorts, cohort_summary=cohort_summary, samples=normalized_samples, selection_policy=POLICY, probabilities='raw', limitations=[
+            'Metrics are restricted to model runs suffixed ' + POST_FIX_SUFFIX + ' (post home-advantage normalisation fix); earlier forecasts remain in the database but are excluded from these metrics at query level only.',
             'One latest recorded valid pre-kickoff forecast per event, selected from football_quality_samples_v1. Raw history is preserved.',
             'The selection policy is retrospective on historical matches and does not establish prospective validation.',
             'Cohorts are assigned after global event deduplication; they need not cover the same matches and are not a paired model comparison.',
