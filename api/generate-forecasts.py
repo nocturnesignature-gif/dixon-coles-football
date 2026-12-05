@@ -13,6 +13,29 @@ def no_store(response):
     response.headers['Cache-Control'] = 'no-store'
     return response
 
+def load_model_ids(base, service_key):
+    """Env configuration first, approved fix-suffix runs as fallback."""
+    try:
+        models = json.loads(os.environ.get('PROSPECTIVE_MODEL_IDS_JSON', '{}'))
+    except ValueError:
+        models = {}
+    if isinstance(models, dict) and models and all(isinstance(k, str) and isinstance(v, str) for k, v in models.items()):
+        return models
+    url = (base + '/rest/v1/football_model_runs_v4?select=id,competition'
+           '&status=eq.approved&model_version=like.*-home-advantage-fix-v1'
+           '&order=created_at.desc')
+    req = urllib.request.Request(url, headers={
+        'apikey': service_key,
+        'Authorization': 'Bearer ' + service_key,
+        'Accept': 'application/json',
+    })
+    with urllib.request.urlopen(req, timeout=20) as response:
+        rows = json.load(response)
+    fallback = {}
+    for row in rows:
+        fallback.setdefault(row['competition'], row['id'])
+    return fallback
+
 @app.route('/api/generate-forecasts', methods=['GET', 'POST'])
 def generate():
     secret = os.environ.get('SYNC_SECRET', '')
@@ -29,10 +52,10 @@ def generate():
     if len(upstream_jwt.split('.')) != 3:
         return jsonify(ok=False, error='missing_supabase_upstream_jwt'), 503
     try:
-        models = json.loads(os.environ.get('PROSPECTIVE_MODEL_IDS_JSON', '{}'))
-    except ValueError:
-        return jsonify(ok=False, error='invalid_model_configuration'), 503
-    if not isinstance(models, dict) or not models or not all(isinstance(k, str) and isinstance(v, str) for k,v in models.items()):
+        models = load_model_ids(base, upstream_jwt)
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return jsonify(ok=False, error='model_lookup_unavailable'), 502
+    if not models:
         return jsonify(ok=False, error='explicit_model_configuration_required'), 503
     body = request.get_json(silent=True) if request.method == 'POST' else {}
     if body is None:
