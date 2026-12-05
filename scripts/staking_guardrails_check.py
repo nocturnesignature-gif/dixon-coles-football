@@ -24,6 +24,10 @@ STAKE_CAP = 0.02
 ASSUMED_EDGE = 0.05
 MIN_PL_MATCHES = 100
 
+ANCHOR_MIN = 0.65
+BLEND = 0.5
+DRAW_DECAY = 0.5
+
 EMPIRICAL_BUCKETS = [
     (0.30, 0.40, 0.3299),
     (0.40, 0.50, 0.4383),
@@ -37,6 +41,13 @@ def empirical_rate(probability: float) -> float:
         if low <= probability < high:
             return rate
     return probability
+
+
+def calibrated_probability(probability: float) -> float:
+    """Blend raw and empirical rates, only above the anchor threshold."""
+    if probability < ANCHOR_MIN:
+        return probability
+    return (1.0 - BLEND) * probability + BLEND * empirical_rate(probability)
 
 
 def kelly_stake(probability: float, odds: float) -> float:
@@ -58,39 +69,58 @@ def exposure_block(frame: pd.DataFrame) -> None:
         probability = probabilities[pick]
         odds = (1.0 + ASSUMED_EDGE) / probability
         raw_stake = kelly_stake(probability, odds)
-        anchored_stake = kelly_stake(empirical_rate(probability), odds)
+        anchoring_applies = probability >= ANCHOR_MIN
+        adjusted = calibrated_probability(probability)
+        adjusted_stake = kelly_stake(adjusted, odds)
+        final_stake = adjusted_stake * (DRAW_DECAY if pick == "draw" else 1.0)
         rows.append({
             "pick": pick,
             "probability": probability,
+            "anchoring_applies": anchoring_applies,
             "raw_stake": raw_stake,
-            "anchored_stake": anchored_stake,
-            "filtered_draw": pick == "draw",
+            "anchored_stake": adjusted_stake,
+            "final_stake": final_stake,
         })
 
     analysis = pd.DataFrame(rows)
     active = analysis[analysis["raw_stake"] > 0]
+    anchored = analysis[analysis["anchoring_applies"]]
 
     print("=== Exposure and sizing (backtest predictions) ===")
     print(f"assumed edge on raw probability: +{ASSUMED_EDGE:.1%} (simulation only, no odds claim)")
+    print(f"anchoring: threshold p >= {ANCHOR_MIN:.0%}, blend {BLEND:.0%} empirical / "
+          f"{1 - BLEND:.0%} raw; draw decay x{DRAW_DECAY:.2f}")
     print(f"candidates with positive raw Kelly: {len(active)} / {len(analysis)} "
           f"({len(active) / len(analysis):.1%})")
+    print(f"candidates in anchoring range: {len(anchored)} "
+          f"({len(anchored) / len(analysis):.1%} of matches)")
+    live = analysis[analysis["final_stake"] > 0]
+    print(f"candidates still staked after guardrails: {len(live)} "
+          f"({len(live) / len(analysis):.1%}); removed: {len(analysis) - len(live)}")
     print(f"draw picks: {(analysis['pick'] == 'draw').sum()} "
           f"({(analysis['pick'] == 'draw').mean():.1%} of matches)")
     print(f"mean raw stake: {active['raw_stake'].mean():.3%}")
-    print(f"mean anchored stake: {active['anchored_stake'].mean():.3%}")
-    cap_hits = int((active['raw_stake'] >= STAKE_CAP - 1e-12).sum())
-    print(f"stake cap hit (2%): {cap_hits} ({cap_hits / len(active):.1%})")
+    print(f"mean anchored stake (all candidates): {active['anchored_stake'].mean():.3%}")
+    print(f"mean final stake: {live['final_stake'].mean():.3%}")
+    cap_raw = int((active['raw_stake'] >= STAKE_CAP - 1e-12).sum())
+    cap_final = int((live['final_stake'] >= STAKE_CAP - 1e-12).sum())
+    print(f"stake cap hit (2%) raw: {cap_raw} ({cap_raw / len(active):.1%})")
+    print(f"stake cap hit (2%) after guardrails: {cap_final} ({cap_final / len(live):.1%})")
     print(f"max raw stake: {active['raw_stake'].max():.3%}")
-    print(f"mean exposure if all candidates bet: {active['raw_stake'].sum() / len(analysis):.3%} of bankroll")
-    reduction = 1 - active["anchored_stake"].sum() / active["raw_stake"].sum()
-    print(f"total stake reduction from empirical anchoring: {reduction:.1%}")
-    print(f"candidates removed by empirical anchoring: "
-          f"{(active['anchored_stake'] == 0).sum()} "
-          f"({(active['anchored_stake'] == 0).mean():.1%})")
+    print(f"max final stake: {live['final_stake'].max():.3%}")
+    print(f"mean exposure if all candidates bet: {live['final_stake'].sum() / len(analysis):.3%}"
+          " of bankroll")
+    reduction = 1 - live["final_stake"].sum() / active["raw_stake"].sum()
+    print(f"total stake reduction from guardrails: {reduction:.1%}")
+
+    in_range = active[active["anchoring_applies"]]
+    if len(in_range):
+        print(f"mean stake reduction inside 65-101% range: "
+              f"{1 - in_range['anchored_stake'].sum() / in_range['raw_stake'].sum():.1%}")
 
     draws = active[active["pick"] == "draw"]
-    print(f"draw candidates kept: {len(draws)}; stake removed by draw filter: "
-          f"{draws['raw_stake'].sum() / active['raw_stake'].sum():.1%} of total")
+    print(f"draw candidates kept at half stake: {len(draws)}; stake removed by draw decay: "
+          f"{draws['raw_stake'].sum() * (1 - DRAW_DECAY) / active['raw_stake'].sum():.1%} of total")
 
 
 def pl_block(odds_path: str | None) -> None:
