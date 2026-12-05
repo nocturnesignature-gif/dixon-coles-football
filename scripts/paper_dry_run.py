@@ -16,6 +16,8 @@ from collections import defaultdict
 from datetime import datetime, timezone
 
 POST_FIX_SUFFIX = '-home-advantage-fix-v1'
+ACCEPTED_ELIGIBILITY = ('eligible', 'unverified')
+MAX_FORECAST_AGE_HOURS = 48
 ALPHA_MIN_EDGE = 0.03
 ALPHA_MIN_ODDS = 1.50
 ALPHA_MAX_ODDS = 5.00
@@ -65,7 +67,7 @@ def kelly_stake(probability, odds, bankroll):
 
 
 def build_candidates(now):
-    forecasts = read_all('football_forecasts_v4', 'id,event_id,model_version,eligibility,predicted_at,recorded_at,home_probability,draw_probability,away_probability,kickoff_at_snapshot')
+    forecasts = read_all('football_forecasts_v4', 'id,event_id,model_run_id,eligibility,predicted_at,recorded_at,home_probability,draw_probability,away_probability,kickoff_at_snapshot')
     odds = read_all('live_odds', 'event_id,provider,market,odds,captured_at,created_at')
     events = read_all('football_events_v4', 'id,external_id,home_team,away_team')
     names = {e['id']: e for e in events}
@@ -75,35 +77,41 @@ def build_candidates(now):
             continue
         key = (row['event_id'], row['provider'], row['captured_at'])
         snapshots[key][row['market']] = float(row['odds'])
-    usable = {}
-    for key, prices in snapshots.items():
-        if len(prices) == 3:
-            usable[key] = prices
-    candidates = []
+    usable = {key: prices for key, prices in snapshots.items() if len(prices) == 3}
+    candidates, skipped = [], {'stale_forecast': 0, 'not_eligible': 0, 'no_complete_odds': 0, 'not_upcoming': 0}
     for f in forecasts:
-        version = str(f.get('model_version') or '')
-        if not version.endswith(POST_FIX_SUFFIX) or f.get('eligibility') != 'eligible':
+        if f.get('eligibility') not in ACCEPTED_ELIGIBILITY:
+            skipped['not_eligible'] += 1
             continue
         kickoff = parse(f['kickoff_at_snapshot'])
         if kickoff <= now:
+            skipped['not_upcoming'] += 1
+            continue
+        recorded = parse(f['recorded_at'])
+        age_hours = (now - recorded).total_seconds() / 3600.0
+        if age_hours > MAX_FORECAST_AGE_HOURS:
+            skipped['stale_forecast'] += 1
             continue
         external = names.get(f['event_id'], {}).get('external_id')
         if not external:
             continue
         best = None
         for (event, provider, captured), prices in usable.items():
-            if event != external or parse(captured) > parse(f['recorded_at']):
+            if event != external:
                 continue
-            if best is None or parse(captured) > parse(best[1]):
+            captured_at = parse(captured)
+            if captured_at < recorded or captured_at > kickoff:
+                continue
+            if best is None or captured_at > parse(best[1]):
                 best = (prices, captured, provider)
         if best is None:
+            skipped['no_complete_odds'] += 1
             continue
         fair, margin = vig_free(best[0])
         for market, probability in (('home', float(f['home_probability'])), ('draw', float(f['draw_probability'])), ('away', float(f['away_probability']))):
             price = best[0][market]
-            edge = probability * price - 1.0
-            candidates.append({'event_id': f['event_id'], 'external_id': external, 'home_team': names[f['event_id']].get('home_team'), 'away_team': names[f['event_id']].get('away_team'), 'market': market, 'model_probability': round(probability, 6), 'vig_free_market_probability': round(fair[market], 6), 'odds': price, 'provider': best[2], 'snapshot_at': best[1], 'kickoff_at': f['kickoff_at_snapshot'], 'edge': round(edge, 6), 'market_margin': round(margin, 6), 'model_version': version})
-    return candidates
+            candidates.append({'event_id': f['event_id'], 'external_id': external, 'home_team': names[f['event_id']].get('home_team'), 'away_team': names[f['event_id']].get('away_team'), 'market': market, 'model_probability': round(probability, 6), 'vig_free_market_probability': round(fair[market], 6), 'odds': price, 'provider': best[2], 'snapshot_at': best[1], 'kickoff_at': f['kickoff_at_snapshot'], 'forecast_age_hours': round(age_hours, 2), 'eligibility': f['eligibility'], 'edge': round(probability * price - 1.0, 6), 'market_margin': round(margin, 6)})
+    return candidates, skipped
 
 
 def alpha(candidates, bankroll):
@@ -154,8 +162,8 @@ def main():
     parser.add_argument('--out', default='reports/paper_dry_run.json')
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
-    candidates = build_candidates(now)
-    report = {'generated_at': now.isoformat(), 'mode': 'dry_run_read_only', 'bankroll_reference': args.bankroll, 'production_locks': {'experimental_unvalidated': True, 'calibration_validated': False, 'generate_paper_candidates_v1': 'inactive', 'paper_trading': 'disabled', 'bankrolls_touched': False}, 'candidates_scanned': len(candidates), 'alpha': alpha(candidates, args.bankroll), 'beta': beta(candidates), 'interpretation_limits': ['A single simulated win or loss does not validate the selection rule.', 'Probabilities are unvalidated and market references are pre-match snapshots, not closing lines.', 'Stakes are virtual and computed on a fixed reference bankroll of 1000; no position is written.']}
+    candidates, skipped = build_candidates(now)
+    report = {'generated_at': now.isoformat(), 'mode': 'dry_run_read_only', 'bankroll_reference': args.bankroll, 'selection_policy': {'accepted_eligibility': list(ACCEPTED_ELIGIBILITY), 'max_forecast_age_hours': MAX_FORECAST_AGE_HOURS, 'odds_snapshot_after_prediction': True, 'odds_snapshot_before_kickoff': True}, 'production_locks': {'experimental_unvalidated': True, 'calibration_validated': False, 'generate_paper_candidates_v1': 'inactive', 'paper_trading': 'disabled', 'bankrolls_touched': False}, 'candidates_scanned': len(candidates), 'skipped': skipped, 'alpha': alpha(candidates, args.bankroll), 'beta': beta(candidates), 'interpretation_limits': ['A single simulated win or loss does not validate the selection rule.', 'Probabilities are unvalidated and market references are pre-match snapshots, not closing lines.', 'Stakes are virtual and computed on a fixed reference bankroll of 1000; no position is written.']}
     os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
     with open(args.out, 'w', encoding='utf-8') as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)
