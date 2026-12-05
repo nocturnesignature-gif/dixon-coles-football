@@ -1,0 +1,50 @@
+name: Staking guardrails check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run staking guardrail analysis
+        run: |
+          python scripts/staking_guardrails_check.py | tee staking_report.txt
+
+      - name: Publish summary
+        if: always()
+        run: |
+          {
+            echo '## Staking guardrails check'
+            echo ''
+            echo '```'
+            cat staking_report.txt 2>/dev/null || echo 'No output produced'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staking-guardrails-report
+          path: staking_report.txt
+          if-no-files-found: ignore
