@@ -4,6 +4,11 @@ Two blocks:
   1. Exposure and sizing on every prediction (no odds required).
   2. Profit/loss, locked behind a 100-match minimum and a valid odds file.
 
+METHOD NOTE: the exposure block uses synthetic odds derived from the raw
+probability plus a fixed ASSUMED_EDGE of +5%. Every sizing figure, including
+the 34% stake reduction, is conditional on that assumption. It is a prudence
+bound, not a return estimate, and it does not replace real closing odds.
+
 Nothing here writes to the database or touches production flags. Alpha and
 Beta remain paused at 1,000.00, and calibration_validated stays false.
 
@@ -26,6 +31,7 @@ MIN_PL_MATCHES = 100
 
 ANCHOR_MIN = 0.65
 BLEND = 0.5
+FLOOR_RATIO = 0.90
 DRAW_DECAY = 0.5
 
 EMPIRICAL_BUCKETS = [
@@ -44,10 +50,11 @@ def empirical_rate(probability: float) -> float:
 
 
 def calibrated_probability(probability: float) -> float:
-    """Blend raw and empirical rates, only above the anchor threshold."""
+    """Blend raw and empirical rates above the threshold, floored at 90% raw."""
     if probability < ANCHOR_MIN:
         return probability
-    return (1.0 - BLEND) * probability + BLEND * empirical_rate(probability)
+    blended = (1.0 - BLEND) * probability + BLEND * empirical_rate(probability)
+    return max(blended, FLOOR_RATIO * probability)
 
 
 def kelly_stake(probability: float, odds: float) -> float:
@@ -87,9 +94,10 @@ def exposure_block(frame: pd.DataFrame) -> None:
     anchored = analysis[analysis["anchoring_applies"]]
 
     print("=== Exposure and sizing (backtest predictions) ===")
-    print(f"assumed edge on raw probability: +{ASSUMED_EDGE:.1%} (simulation only, no odds claim)")
+    print(f"METHOD NOTE: odds are synthetic; stake sizes are conditional on "
+          f"ASSUMED_EDGE = +{ASSUMED_EDGE:.1%} and are a prudence bound, not a P/L estimate.")
     print(f"anchoring: threshold p >= {ANCHOR_MIN:.0%}, blend {BLEND:.0%} empirical / "
-          f"{1 - BLEND:.0%} raw; draw decay x{DRAW_DECAY:.2f}")
+          f"{1 - BLEND:.0%} raw, floor {FLOOR_RATIO:.0%} of raw; draw decay x{DRAW_DECAY:.2f}")
     print(f"candidates with positive raw Kelly: {len(active)} / {len(analysis)} "
           f"({len(active) / len(analysis):.1%})")
     print(f"candidates in anchoring range: {len(anchored)} "
@@ -125,6 +133,8 @@ def exposure_block(frame: pd.DataFrame) -> None:
 
 def pl_block(odds_path: str | None) -> None:
     print("\n=== Profit/loss block ===")
+    print("This block requires real closing odds and is never fed by the synthetic "
+          "prices used above.")
     if not odds_path:
         print(f"No odds file supplied. Minimum required: {MIN_PL_MATCHES} matches with "
               f"closing 1X2 odds and results. Available: 0. P/L not computed.")
