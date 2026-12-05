@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-05T19:43:03.722530Z",
+  "generated_at": "2026-12-05T20:51:58.993115Z",
   "method": "Fast walk-forward; 800-match rolling training window",
   "refit_every_matches": 500,
   "training_window": 800,
@@ -55,6 +55,27 @@
       "observed_hit_rate": 0.46997816593886466,
       "calibration_gap": 0.06547148813841552
     }
+  },
+  "calibration_unconditional": {
+    "home": {
+      "matches": 4748,
+      "mean_predicted_probability": 0.4258518785227765,
+      "observed_frequency": 0.42586352148272955,
+      "calibration_gap": -1.1642959953039878e-05
+    },
+    "draw": {
+      "matches": 4748,
+      "mean_predicted_probability": 0.24705573156886243,
+      "observed_frequency": 0.2596882898062342,
+      "calibration_gap": -0.012632558237371777
+    },
+    "away": {
+      "matches": 4748,
+      "mean_predicted_probability": 0.3270923899083611,
+      "observed_frequency": 0.31444818871103625,
+      "calibration_gap": 0.012644201197324845
+    },
+    "mean_absolute_error": 0.39082954185662844
   },
   "by_league": {
     "bundesliga": {
