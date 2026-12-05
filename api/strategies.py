@@ -100,21 +100,66 @@ def evaluate(bets, doubles):
     return {key: finalize(value) for key, value in results.items()}
 
 
+def fetch_run_ids():
+    runs = supabase_get(
+        "football_model_runs_v4?select=id&model_version=like.*-home-advantage-fix-v1"
+    )
+    return [row["id"] for row in runs]
+
+
+def fetch_upcoming_events():
+    events = supabase_get(
+        "football_events_v4?select=id,external_id,competition,kickoff_at"
+        "&competition=in.(" + ",".join(LEAGUES) + ")"
+        "&active=eq.true&status=eq.scheduled&kickoff_at=gt.now()"
+        "&order=kickoff_at.asc&limit=1000"
+    )
+    return {event["id"]: event for event in events}
+
+
+def fetch_forecasts(run_ids):
+    if not run_ids:
+        return []
+    rows = supabase_get(
+        "football_forecasts_v4?select=event_id,home_probability,draw_probability,"
+        "away_probability,recorded_at,model_run_id"
+        "&model_run_id=in.(" + ",".join(run_ids) + ")"
+        "&order=recorded_at.desc&limit=2000"
+    )
+    latest = {}
+    for row in rows:
+        latest.setdefault(row["event_id"], row)
+    return list(latest.values())
+
+
+def fetch_odds():
+    return supabase_get(
+        "v_odds_event_resolved?select=resolved_external_id,market,odds,captured_at,kickoff_at"
+        "&resolved_external_id=not.is.null&order=captured_at.desc&limit=5000"
+    )
+
+
 @app.get("/api/strategies")
 def strategies():
     try:
-        forecasts = supabase_get(
-            "football_experimental_forecasts_v4?select=*"
-            "&competition=in.(" + ",".join(LEAGUES) + ")"
-            "&order=kickoff_at.asc&limit=1000"
-        )
-        odds_rows = supabase_get("live_odds?select=event_id,market,odds,captured_at&order=captured_at.desc&limit=1000")
+        events = fetch_upcoming_events()
+        forecasts = fetch_forecasts(fetch_run_ids())
+        odds_rows = fetch_odds()
+
         latest = {}
         for row in odds_rows:
-            latest.setdefault((row["event_id"], row["market"]), row)
+            if not row.get("kickoff_at") or not row.get("captured_at"):
+                continue
+            if row["captured_at"] >= row["kickoff_at"]:
+                continue
+            latest.setdefault((row["resolved_external_id"], row["market"]), row)
+
         bets, doubles = [], []
         for forecast in forecasts:
-            event_id = forecast.get("external_id")
+            event = events.get(forecast["event_id"])
+            if not event:
+                continue
+            event_id = event["external_id"]
             probabilities = calibrate_1x2(forecast["home_probability"], forecast["draw_probability"], forecast["away_probability"])
             for market in ("home", "draw", "away"):
                 odd = latest.get((event_id, market))
