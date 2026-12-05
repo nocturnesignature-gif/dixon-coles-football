@@ -1,0 +1,51 @@
+name: Link odds events
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Write verified links to odds_event_links"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run linker
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          if [ "$APPLY" = "true" ]; then
+            python scripts/link_odds_events.py --apply | tee linker_report.txt
+          else
+            python scripts/link_odds_events.py | tee linker_report.txt
+          fi
+
+      - name: Publish summary
+        if: always()
+        run: |
+          {
+            echo '## Link odds events'
+            echo ''
+            echo "Mode: ${{ inputs.apply }}"
+            echo ''
+            echo '```'
+            cat linker_report.txt 2>/dev/null || echo 'No output produced'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
