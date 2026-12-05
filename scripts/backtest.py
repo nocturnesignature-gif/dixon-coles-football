@@ -108,6 +108,34 @@ def calibration_by_pick(rows):
     return result
 
 
+def calibration_unconditional(rows):
+    """Compare each outcome probability against its base rate on every match.
+
+    Unlike calibration_by_pick, this does not condition on the outcome being
+    the model's top choice, so it measures the full probability vector rather
+    than only the selected side.
+    """
+    result = {}
+    for name, prob_key in (("home", "p_home"), ("draw", "p_draw"), ("away", "p_away")):
+        predicted = float(np.mean([r[prob_key] for r in rows]))
+        observed = float(np.mean([1.0 if r["actual"] == name else 0.0 for r in rows]))
+        result[name] = {
+            "matches": len(rows),
+            "mean_predicted_probability": predicted,
+            "observed_frequency": observed,
+            "calibration_gap": predicted - observed,
+        }
+    predicted_matrix = np.array([[r["p_home"], r["p_draw"], r["p_away"]] for r in rows])
+    onehot = np.array([
+        [1.0, 0.0, 0.0] if r["actual"] == "home" else
+        [0.0, 1.0, 0.0] if r["actual"] == "draw" else
+        [0.0, 0.0, 1.0]
+        for r in rows
+    ])
+    result["mean_absolute_error"] = float(np.mean(np.abs(predicted_matrix - onehot)))
+    return result
+
+
 def main():
     matches = load_matches()
     if len(matches) <= MIN_TRAINING_MATCHES:
@@ -180,6 +208,7 @@ def main():
         "global": metrics(predictions),
         "calibration": calibration(predictions),
         "calibration_by_pick": calibration_by_pick(predictions),
+        "calibration_unconditional": calibration_unconditional(predictions),
         "by_league": {league: metrics(rows) for league, rows in sorted(by_league.items())},
     }
     with open(output / "backtest_metrics.json", "w", encoding="utf-8") as file:
