@@ -13,6 +13,7 @@ app = Flask(__name__)
 SPORT_KEYS = {
     "Premier League": "soccer_epl",
     "EPL": "soccer_epl",
+    "Championship": "soccer_efl_champ",
     "Primera Division": "soccer_spain_la_liga",
     "La Liga - Spain": "soccer_spain_la_liga",
     "Bundesliga": "soccer_germany_bundesliga",
@@ -20,6 +21,9 @@ SPORT_KEYS = {
     "Serie A": "soccer_italy_serie_a",
     "Ligue 1": "soccer_france_ligue_one",
     "Ligue 1 - France": "soccer_france_ligue_one",
+    "Primeira Liga": "soccer_portugal_primeira_liga",
+    "Eredivisie": "soccer_netherlands_eredivisie",
+    "UEFA Champions League": "soccer_uefa_champs_league",
 }
 STOP = {"fc", "cf", "ac", "sc", "as", "ss", "calcio", "1901", "de", "du", "des", "the"}
 
