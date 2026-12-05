@@ -8,6 +8,10 @@ Dry-run by default: prints proposed links, ambiguity counts and unmatched
 events without writing anything. Pass --apply to insert verified links into
 odds_event_links (idempotent on (source, odds_event_id)).
 
+Tie-break rule: a candidate whose external_id equals the odds event_id is the
+odds event itself, not a distinct fixture, so it is discarded. Among the rest,
+only a single purely numeric candidate is accepted as verified.
+
 Nothing here touches bankrolls, calibration flags or paper trading.
 
 Run: python scripts/link_odds_events.py
@@ -171,6 +175,21 @@ def build_index(fixtures):
     return index
 
 
+def select_candidate(event, candidates):
+    """Discard self-references and keep a single numeric fixture only."""
+    distinct = [c for c in candidates if c["external_id"] != event["event_id"]]
+    numeric = [c for c in distinct if str(c["external_id"]).isdigit()]
+    if len(numeric) == 1:
+        return "verified", numeric[0]
+    if len(numeric) > 1:
+        return "ambiguous", numeric
+    if distinct:
+        return "ambiguous", distinct
+    if candidates:
+        return "self", None
+    return "unmatched", None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true", help="write verified links to odds_event_links")
@@ -183,15 +202,17 @@ def main():
     index = build_index(fixtures)
 
     orphans = [e for e in odds_events if e["event_id"] not in linked]
-    verified, ambiguous, unmatched = [], [], []
+    verified, ambiguous, unmatched, selfref = [], [], [], []
 
     for event in orphans:
         pair = (normalize(event["home_team"]), normalize(event["away_team"]))
-        candidates = index.get(pair, [])
-        if len(candidates) == 1:
-            verified.append((event, candidates[0]))
-        elif len(candidates) > 1:
-            ambiguous.append((event, candidates))
+        verdict, payload = select_candidate(event, index.get(pair, []))
+        if verdict == "verified":
+            verified.append((event, payload))
+        elif verdict == "ambiguous":
+            ambiguous.append((event, payload))
+        elif verdict == "self":
+            selfref.append(event)
         else:
             unmatched.append(event)
 
@@ -201,6 +222,7 @@ def main():
     print(f"orphans evaluated: {len(orphans)}")
     print(f"verified candidates: {len(verified)}")
     print(f"ambiguous (needs review): {len(ambiguous)}")
+    print(f"self-references skipped: {len(selfref)}")
     print(f"unmatched: {len(unmatched)}")
 
     for event, fixture in verified:
