@@ -9,7 +9,7 @@ from flask import Flask, jsonify
 
 app = Flask(__name__)
 
-def read_all(table, select):
+def read_all(table, select, order='id.asc'):
     base = os.environ.get('SUPABASE_URL', '').rstrip('/')
     key = os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '')
     if not base or not key:
@@ -17,7 +17,7 @@ def read_all(table, select):
     rows = []
     offset = 0
     while True:
-        req = urllib.request.Request(f'{base}/rest/v1/{table}?select={select}&order=id.asc&offset={offset}&limit=500', headers={'apikey': key, 'Authorization': f'Bearer {key}'})
+        req = urllib.request.Request(f'{base}/rest/v1/{table}?select={select}&order={order}&offset={offset}&limit=500', headers={'apikey': key, 'Authorization': f'Bearer {key}'})
         with urllib.request.urlopen(req, timeout=30) as response:
             page = json.load(response)
         rows.extend(page)
@@ -39,6 +39,13 @@ def summarize(rows):
         groups[row['competition']].append(row)
     return [{'competition': league, 'observations': len(items), 'distinct_matches': len({r['event_id'] for r in items}), 'average_clv': sum(r['clv'] for r in items) / len(items), 'positive_clv_rate': sum(r['clv'] > 0 for r in items) / len(items)} for league, items in sorted(groups.items())]
 
+def audit_stats(rows):
+    clv = [float(r['clv']) for r in rows if r.get('clv') is not None]
+    fair = [float(r['clv_fair_to_fair']) for r in rows if r.get('clv_fair_to_fair') is not None]
+    entry = [float(r['entry_margin']) for r in rows if r.get('entry_margin') is not None]
+    closing = [float(r['closing_margin']) for r in rows if r.get('closing_margin') is not None]
+    return {'pairs': len(rows), 'average_clv': (sum(clv) / len(clv)) if clv else None, 'positive_clv_rate': (sum(x > 0 for x in clv) / len(clv)) if clv else None, 'average_clv_fair_to_fair': (sum(fair) / len(fair)) if fair else None, 'positive_fair_to_fair_rate': (sum(x > 0 for x in fair) / len(fair)) if fair else None, 'average_entry_margin': (sum(entry) / len(entry)) if entry else None, 'average_closing_margin': (sum(closing) / len(closing)) if closing else None}
+
 @app.after_request
 def no_store(response):
     response.headers['Cache-Control'] = 'no-store'
@@ -50,7 +57,12 @@ def analytics():
         history = read_all('historical_match_odds', '*')
         events = read_all('football_events_v4', 'id,external_id')
         forecasts = read_all('football_forecasts_v4', 'id,event_id,eligibility,predicted_at,recorded_at,input_cutoff_at')
+        audit_rows = read_all('clv_pair_audit_enriched_v1', '*', 'event_id.asc')
         external = {e['id']: e['external_id'] for e in events}
+        league_by_event = {}
+        for r in history:
+            if r.get('event_id') and r.get('league'):
+                league_by_event.setdefault(r['event_id'], r['league'])
         by_event = defaultdict(list)
         for f in forecasts:
             by_event[external.get(f['event_id'])].append(f)
@@ -95,7 +107,11 @@ def analytics():
                 forecast_rows.append(dict(row, forecast_id=chosen['id'], predicted_at=chosen['predicted_at']))
             else:
                 excluded['pair_without_compatible_protected_forecast'] += 1
-        return jsonify(ok=True, status='analysis_only', summary=summarize(forecast_rows), historical_summary=summarize(observations), rows=forecast_rows, observations=observations, diagnostics=dict(excluded), historical_pairs=len(observations), forecast_pairs=len(forecast_rows), limitations=['Historical price movement is not model CLV.', 'Closing labels are collector labels, not verified final bookmaker closing prices.', 'Bookmakers are matched exactly; Pinnacle is not assumed.', 'Pairs with identical timestamps are excluded.', 'No model approval or betting recommendation.'])
+        audit_groups = defaultdict(list)
+        for r in audit_rows:
+            audit_groups[league_by_event.get(r['event_id'], 'unknown')].append(r)
+        audit_by_competition = [dict(audit_stats(items), competition=league) for league, items in sorted(audit_groups.items())]
+        return jsonify(ok=True, status='analysis_only', summary=summarize(forecast_rows), historical_summary=summarize(observations), rows=forecast_rows, observations=observations, diagnostics=dict(excluded), historical_pairs=len(observations), forecast_pairs=len(forecast_rows), clv_audit=audit_stats(audit_rows), clv_audit_by_competition=audit_by_competition, limitations=['Historical price movement is not model CLV.', 'Closing labels are collector labels, not verified final bookmaker closing prices.', 'Bookmakers are matched exactly; Pinnacle is not assumed.', 'Pairs with identical timestamps are excluded.', 'clv_audit is read from clv_pair_audit_enriched_v1: clv is the raw odds ratio, clv_fair_to_fair de-vigs both entry and closing snapshots and is the only margin-neutral measure.', 'Audit averages are descriptive only; the sample is small and not statistically validated.', 'No model approval or betting recommendation.'])
     except RuntimeError as exc:
         return jsonify(ok=False, error=str(exc)), 500
     except Exception:
