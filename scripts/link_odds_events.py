@@ -1,7 +1,7 @@
 """Link live_odds events to football_events_v4 fixtures.
 
-Bridges the two identifier spaces:
-  live_odds.event_id             -> 32-char hash
+Bridges two identifier spaces:
+  live_odds.event_id             -> 32-char hash or numeric provider id
   football_events_v4.external_id -> numeric provider id
 
 Dry-run by default: prints proposed links, ambiguity counts and unmatched
@@ -82,6 +82,8 @@ ALIASES = {
     "lazio": "lazio",
 }
 
+PAGE_SIZE = 1000
+
 
 def strip_accents(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value)
@@ -125,9 +127,22 @@ def request_json(base, key, path, method="GET", payload=None):
         return json.loads(raw) if raw else []
 
 
+def fetch_paginated(base, key, path):
+    """Page through PostgREST results; the default response caps at 1000 rows."""
+    rows = []
+    offset = 0
+    while True:
+        page = request_json(base, key, f"{path}&limit={PAGE_SIZE}&offset={offset}")
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            return rows
+        offset += PAGE_SIZE
+
+
 def fetch_odds_events(base, key):
-    query = "live_odds?select=event_id,home_team,away_team&order=captured_at.desc"
-    rows = request_json(base, key, query)
+    rows = fetch_paginated(
+        base, key, "live_odds?select=event_id,home_team,away_team&order=captured_at.desc"
+    )
     seen = {}
     for row in rows:
         seen.setdefault(row["event_id"], row)
@@ -135,23 +150,24 @@ def fetch_odds_events(base, key):
 
 
 def fetch_existing_links(base, key):
-    rows = request_json(base, key, "odds_event_links?select=source,odds_event_id")
+    rows = fetch_paginated(base, key, "odds_event_links?select=source,odds_event_id")
     return {r["odds_event_id"] for r in rows if r.get("source") == "live_odds"}
 
 
 def fetch_fixtures(base, key):
-    query = (
+    return fetch_paginated(
+        base,
+        key,
         "football_events_v4?select=external_id,home_team,away_team,kickoff_at,sport_key"
-        "&external_id=not.is.null&order=kickoff_at.desc&limit=2000"
+        "&external_id=not.is.null&order=kickoff_at.desc",
     )
-    return request_json(base, key, query)
 
 
 def build_index(fixtures):
     index = defaultdict(list)
     for fixture in fixtures:
-        key = (normalize(fixture["home_team"]), normalize(fixture["away_team"]))
-        index[key].append(fixture)
+        pair = (normalize(fixture["home_team"]), normalize(fixture["away_team"]))
+        index[pair].append(fixture)
     return index
 
 
@@ -180,6 +196,7 @@ def main():
             unmatched.append(event)
 
     print(f"live_odds distinct events: {len(odds_events)}")
+    print(f"fixtures indexed: {len(fixtures)}")
     print(f"already linked: {len(linked)}")
     print(f"orphans evaluated: {len(orphans)}")
     print(f"verified candidates: {len(verified)}")
