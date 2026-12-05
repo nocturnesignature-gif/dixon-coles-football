@@ -26,6 +26,8 @@ SPORT_KEYS = {
     "UEFA Champions League": "soccer_uefa_champs_league",
 }
 STOP = {"fc", "cf", "ac", "sc", "as", "ss", "calcio", "1901", "de", "du", "des", "the"}
+SAMPLE_LIMIT = 10
+NEAR_MISS_MINUTES = 120
 
 
 def request_json(path, method="GET", payload=None, extra_headers=None):
@@ -47,14 +49,21 @@ def normalize(name):
     return {t for t in tokens if t and t not in STOP}
 
 
-def same_match(event, odds_event):
+def match_metrics(event, odds_event):
+    """Score a candidate pair so failures can be explained afterwards."""
     home, away = normalize(event["home_team"]), normalize(event["away_team"])
     odds_home, odds_away = normalize(odds_event["home_team"]), normalize(odds_event["away_team"])
     home_score = len(home & odds_home) / max(1, len(home | odds_home))
     away_score = len(away & odds_away) / max(1, len(away | odds_away))
     kickoff = datetime.fromisoformat(event["kickoff_at"].replace("Z", "+00:00"))
     odds_kickoff = datetime.fromisoformat(odds_event["commence_time"].replace("Z", "+00:00"))
-    return home_score >= 0.5 and away_score >= 0.5 and abs((kickoff - odds_kickoff).total_seconds()) <= 7200
+    delta_minutes = int(abs((kickoff - odds_kickoff).total_seconds()) // 60)
+    return {
+        "home_score": round(home_score, 3),
+        "away_score": round(away_score, 3),
+        "delta_minutes": delta_minutes,
+        "matched": home_score >= 0.5 and away_score >= 0.5 and delta_minutes <= 120,
+    }
 
 
 def upsert_odds_fixture(event, odds_event, sport_key):
@@ -87,6 +96,20 @@ def upsert_odds_fixture(event, odds_event, sport_key):
     )
 
 
+def record_miss(samples, event, odds_event, metrics, reason):
+    """Keep a bounded sample of near misses; exact misses are far too many."""
+    if len(samples) >= SAMPLE_LIMIT:
+        return
+    samples.append({
+        "reason": reason,
+        "fixture": event["home_team"] + " - " + event["away_team"],
+        "odds_event": odds_event["home_team"] + " - " + odds_event["away_team"],
+        "home_score": metrics["home_score"],
+        "away_score": metrics["away_score"],
+        "delta_minutes": metrics["delta_minutes"],
+    })
+
+
 @app.get("/api/sync-odds")
 def sync_odds():
     api_key = os.environ.get("THE_ODDS_API_KEY", "")
@@ -96,7 +119,8 @@ def sync_odds():
         now = datetime.now(timezone.utc)
         events = request_json("football_events_v4?select=id,external_id,source,active,competition,home_team,away_team,home_club_id,away_club_id,kickoff_at&order=kickoff_at.asc&limit=1000")
         events = [e for e in events if e.get("source") == "football_data_org" and e.get("active") and e.get("kickoff_at") and now < datetime.fromisoformat(e["kickoff_at"].replace("Z", "+00:00")) < now + timedelta(days=14)]
-        saved_live = saved_history = matched = fixtures_saved = 0
+        saved_live = saved_history = matched = fixtures_saved = near_misses = 0
+        unmatched_samples = []
         requested = set()
         for event in events:
             sport_key = SPORT_KEYS.get(event["competition"])
@@ -110,7 +134,17 @@ def sync_odds():
             except urllib.error.HTTPError as exc:
                 return jsonify({"ok": False, "error": f"odds_api_http_{exc.code}", "sport_key": sport_key, "details": exc.read().decode(errors="replace")[:300]}), 502
             for odds_event in odds_events:
-                if not same_match(event, odds_event):
+                metrics = match_metrics(event, odds_event)
+                if not metrics["matched"]:
+                    same_kickoff = metrics["delta_minutes"] <= NEAR_MISS_MINUTES
+                    names_match = metrics["home_score"] >= 0.5 and metrics["away_score"] >= 0.5
+                    partial_names = metrics["home_score"] >= 0.5 or metrics["away_score"] >= 0.5
+                    if names_match and not same_kickoff:
+                        near_misses += 1
+                        record_miss(unmatched_samples, event, odds_event, metrics, "kickoff_delta")
+                    elif same_kickoff and partial_names and not names_match:
+                        near_misses += 1
+                        record_miss(unmatched_samples, event, odds_event, metrics, "name_mismatch")
                     continue
                 matched += 1
                 try:
@@ -138,7 +172,7 @@ def sync_odds():
                 if history_rows:
                     request_json("historical_match_odds?on_conflict=match_date,league,home_team,away_team,market,bookmaker,odds_type", method="POST", payload=history_rows)
                     saved_history += len(history_rows)
-        return jsonify({"ok": True, "events_processed": len(events), "events_matched": matched, "odds_fixtures_saved": fixtures_saved, "live_odds_saved": saved_live, "historical_prediction_rows_saved": saved_history})
+        return jsonify({"ok": True, "events_processed": len(events), "events_matched": matched, "odds_fixtures_saved": fixtures_saved, "live_odds_saved": saved_live, "historical_prediction_rows_saved": saved_history, "near_misses": near_misses, "near_miss_samples": unmatched_samples})
     except RuntimeError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
