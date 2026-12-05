@@ -1,70 +1,71 @@
 {
-  "generated_at": "2026-10-28T10:56:24.732719Z",
+  "generated_at": "2026-12-05T18:18:31.393588Z",
   "method": "Fast walk-forward; 800-match rolling training window",
   "refit_every_matches": 500,
   "training_window": 800,
+  "skipped_unrealistic_forecasts": 308,
   "global": {
-    "matches": 4853,
-    "accuracy": 0.5075211209561096,
-    "log_loss": 1.0346359117453359,
-    "brier_score": 0.6105820852340671
+    "matches": 4748,
+    "accuracy": 0.5035804549283909,
+    "log_loss": 1.030052498806959,
+    "brier_score": 0.6136854869390533
   },
   "calibration": [
     {
       "range": "30%-40%",
-      "matches": 677,
-      "mean_predicted_probability": 0.37527568178282805,
-      "observed_hit_rate": 0.33234859675036926
+      "matches": 676,
+      "mean_predicted_probability": 0.37519659941706557,
+      "observed_hit_rate": 0.32988165680473375
     },
     {
       "range": "40%-50%",
-      "matches": 1376,
-      "mean_predicted_probability": 0.44750303606734926,
-      "observed_hit_rate": 0.438953488372093
+      "matches": 1378,
+      "mean_predicted_probability": 0.44756533043471874,
+      "observed_hit_rate": 0.43831640058055155
     },
     {
       "range": "50%-65%",
-      "matches": 1515,
-      "mean_predicted_probability": 0.569775699435548,
-      "observed_hit_rate": 0.5346534653465347
+      "matches": 1486,
+      "mean_predicted_probability": 0.5696188504084306,
+      "observed_hit_rate": 0.5363391655450875
     },
     {
       "range": "65%-101%",
-      "matches": 1285,
-      "mean_predicted_probability": 0.762513235649661,
-      "observed_hit_rate": 0.6412451361867705
+      "matches": 1208,
+      "mean_predicted_probability": 0.7548656352585591,
+      "observed_hit_rate": 0.6349337748344371
     }
   ],
   "by_league": {
     "bundesliga": {
-      "matches": 857,
-      "accuracy": 0.5075845974329055,
-      "log_loss": 1.051432034744569,
-      "brier_score": 0.6237404125324755
+      "matches": 842,
+      "accuracy": 0.503562945368171,
+      "log_loss": 1.0514060368656366,
+      "brier_score": 0.6263983926002423
     },
     "la_liga": {
-      "matches": 1045,
-      "accuracy": 0.49473684210526314,
-      "log_loss": 1.0061809425497223,
-      "brier_score": 0.6003423114849288
+      "matches": 1025,
+      "accuracy": 0.4868292682926829,
+      "log_loss": 1.0164028733297972,
+      "brier_score": 0.6069939925715976
     },
     "ligue_1": {
-      "matches": 837,
-      "accuracy": 0.4862604540023895,
-      "log_loss": 1.0639731539107895,
-      "brier_score": 0.6361383241242103
+      "matches": 834,
+      "accuracy": 0.4856115107913669,
+      "log_loss": 1.0614517345297627,
+      "brier_score": 0.6359583000954669
     },
     "premier_league": {
-      "matches": 1049,
-      "accuracy": 0.5290753098188751,
-      "log_loss": 1.0249506946352345,
-      "brier_score": 0.6057960418766994
+      "matches": 1044,
+      "accuracy": 0.5296934865900383,
+      "log_loss": 1.0194793424548527,
+      "brier_score": 0.6039186045626971
     },
     "serie_a": {
-      "matches": 1065,
-      "accuracy": 0.5154929577464789,
-      "log_loss": 1.0355238802477629,
-      "brier_score": 0.5946702210124167
+      "matches": 1003,
+      "accuracy": 0.5084745762711864,
+      "log_loss": 1.0109723389938639,
+      "brier_score": 0.6014976645944751
     }
   }
 }
