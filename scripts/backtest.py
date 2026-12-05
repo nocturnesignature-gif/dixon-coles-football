@@ -93,6 +93,21 @@ def calibration(rows):
     return buckets
 
 
+def calibration_by_pick(rows):
+    result = {}
+    for pick in ("home", "draw", "away"):
+        subset = [r for r in rows if r["top_pick"] == pick]
+        if not subset:
+            continue
+        result[pick] = {
+            "matches": len(subset),
+            "mean_predicted_probability": float(np.mean([r["top_probability"] for r in subset])),
+            "observed_hit_rate": float(np.mean([r["top_pick_correct"] for r in subset])),
+            "calibration_gap": float(np.mean([r["top_probability"] for r in subset]) - np.mean([r["top_pick_correct"] for r in subset])),
+        }
+    return result
+
+
 def main():
     matches = load_matches()
     if len(matches) <= MIN_TRAINING_MATCHES:
@@ -164,6 +179,7 @@ def main():
         "skipped_unrealistic_forecasts": skipped_unrealistic,
         "global": metrics(predictions),
         "calibration": calibration(predictions),
+        "calibration_by_pick": calibration_by_pick(predictions),
         "by_league": {league: metrics(rows) for league, rows in sorted(by_league.items())},
     }
     with open(output / "backtest_metrics.json", "w", encoding="utf-8") as file:
