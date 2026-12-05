@@ -101,6 +101,7 @@ def main():
     model_fit = None
     last_fit_size = -1
     predictions = []
+    skipped_unrealistic = 0
 
     for index, match in enumerate(matches):
         if index < MIN_TRAINING_MATCHES:
@@ -115,6 +116,11 @@ def main():
         try:
             forecast = model_fit.predict(match["home"], match["away"])
         except KeyError:
+            continue
+        except ValueError as error:
+            skipped_unrealistic += 1
+            if skipped_unrealistic <= 10:
+                print(f"Skipped unrealistic forecast at index {index}: {error}", flush=True)
             continue
 
         probabilities = forecast["probabilities"]
@@ -155,6 +161,7 @@ def main():
         "method": "Fast walk-forward; 800-match rolling training window",
         "refit_every_matches": REFIT_EVERY,
         "training_window": TRAINING_WINDOW,
+        "skipped_unrealistic_forecasts": skipped_unrealistic,
         "global": metrics(predictions),
         "calibration": calibration(predictions),
         "by_league": {league: metrics(rows) for league, rows in sorted(by_league.items())},
@@ -163,7 +170,7 @@ def main():
         json.dump(report, file, indent=2, ensure_ascii=False)
 
     print(json.dumps(report["global"], indent=2), flush=True)
-    print(f"Wrote {len(predictions)} predictions", flush=True)
+    print(f"Wrote {len(predictions)} predictions ({skipped_unrealistic} unrealistic skipped)", flush=True)
 
 
 if __name__ == "__main__":
