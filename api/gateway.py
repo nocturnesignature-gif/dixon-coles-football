@@ -31,6 +31,7 @@ MODULES = {
     '/api/paper-bot/analytics': 'paper-bot-analytics',
     '/api/data-maturity': 'data-maturity',
     '/api/sync-odds': 'sync-odds',
+    '/api/sync-scores': 'sync-scores',
     '/api/capture-closing-odds': 'capture-closing-odds',
     '/api/generate-forecasts': 'generate-forecasts',
     '/api/collect-the-odds-api-pinnacle': 'collect-the-odds-api-pinnacle',
