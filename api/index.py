@@ -1167,7 +1167,7 @@ def sync_odds():
 
     try:
         now = datetime.now(timezone.utc)
-        horizon = now + timedelta(days=7)
+        horizon = now + timedelta(days=14)
 
         all_events = supabase_request(
             "football_events_v4"
