@@ -182,7 +182,10 @@ def sync_odds():
                     fixtures_saved += 1
                 except (urllib.error.URLError, TimeoutError, ValueError):
                     pass
-                bookmaker = next(iter(odds_event.get("bookmakers", [])), None)
+                bookmakers = odds_event.get("bookmakers", [])
+                bookmaker = next((b for b in bookmakers if b.get("key") == "pinnacle"), None)
+                if bookmaker is None:
+                    bookmaker = bookmakers[0] if bookmakers else None
                 market = next((m for m in bookmaker.get("markets", []) if m.get("key") == "h2h"), None) if bookmaker else None
                 if not market:
                     continue
