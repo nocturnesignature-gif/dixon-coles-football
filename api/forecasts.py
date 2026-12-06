@@ -187,16 +187,17 @@ def forecasts():
             forecast["protected_forecast"] = bool(
                 forecast.get("recorded_at")
             )
+
+            event_id = forecast.get("external_id")
+            kickoff = parse_datetime(forecast.get("kickoff_at"))
+
+            if kickoff <= datetime.now(timezone.utc):
+                continue
+
             by_version.setdefault(
                 forecast["model_version"],
                 [],
             ).append(forecast)
-
-            event_id = forecast.get("external_id")
-            kickoff = parse_datetime(forecast.get("kickoff_at"))
-            
-            if kickoff <= datetime.now(timezone.utc):
-                continue
             
             probabilities = calibrate_1x2(
                 forecast["home_probability"],
