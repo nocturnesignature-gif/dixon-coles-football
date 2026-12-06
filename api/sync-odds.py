@@ -197,7 +197,7 @@ def sync_odds():
                     price = prices.get(outcome_name)
                     if not price:
                         continue
-                    live_rows.append({"event_id": event["external_id"], "home_team": event["home_team"], "away_team": event["away_team"], "market": market_name, "odds": price, "provider": bookmaker.get("key", "the_odds_api"), "captured_at": captured_at})
+                    live_rows.append({"event_id": odds_event["id"], "home_team": event["home_team"], "away_team": event["away_team"], "market": market_name, "odds": price, "provider": bookmaker.get("key", "the_odds_api"), "captured_at": captured_at})
                     history_rows.append({"match_date": kickoff[:10], "league": event["competition"], "home_team": event["home_team"], "away_team": event["away_team"], "market": market_name, "bookmaker": bookmaker.get("key", "the_odds_api"), "odds_type": "prediction", "odds": price, "captured_at": captured_at, "source": "the_odds_api", "event_id": event["external_id"], "kickoff_at": kickoff})
                 if live_rows:
                     request_json("live_odds", method="POST", payload=live_rows)
