@@ -29,6 +29,33 @@ STOP = {"fc", "cf", "ac", "sc", "as", "ss", "calcio", "1901", "de", "du", "des",
 SAMPLE_LIMIT = 10
 NEAR_MISS_MINUTES = 120
 
+# Provider short labels -> football_data_org wording. Applied to the lowercased,
+# accent-stripped name before tokenisation so multi-word abbreviations collapse.
+TEAM_ALIASES = {
+    "olympique lyonnais": "lyon",
+    "olympique de lyon": "lyon",
+    "cf estrela da amadora": "estrela",
+    "estrela da amadora": "estrela",
+    "cf estrela": "estrela",
+    "fc internazionale milano": "inter milan",
+    "internazionale milano": "inter milan",
+    "internazionale": "inter",
+    "fc bayern munchen": "bayern munich",
+    "bayern munchen": "bayern munich",
+    "paris saint germain": "psg",
+    "paris sg": "psg",
+    "real betis balompie": "betis",
+    "real sociedad de futbol": "real sociedad",
+    "club atletico de madrid": "atletico madrid",
+    "atletico de madrid": "atletico madrid",
+    "athletic club": "athletic bilbao",
+    "sporting clube de portugal": "sporting cp",
+    "sporting lisbon": "sporting cp",
+    "feyenoord rotterdam": "feyenoord",
+    "psv eindhoven": "psv",
+    "bb ergo": "psv",
+}
+
 
 def request_json(path, method="GET", payload=None, extra_headers=None):
     base = os.environ.get("SUPABASE_URL", "").rstrip("/")
@@ -45,8 +72,11 @@ def request_json(path, method="GET", payload=None, extra_headers=None):
 
 def normalize(name):
     text = unicodedata.normalize("NFD", name or "")
-    tokens = re.split(r"[^a-z0-9]+", "".join(c for c in text if not unicodedata.combining(c)).lower())
-    return {t for t in tokens if t and t not in STOP}
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    for alias, target in TEAM_ALIASES.items():
+        if alias in text:
+            text = text.replace(alias, target)
+    return {t for t in re.split(r"[^a-z0-9]+", text) if t and t not in STOP}
 
 
 def match_metrics(event, odds_event):
