@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-05T20:51:58.993115Z",
+  "generated_at": "2026-12-07T06:48:46.691327Z",
   "method": "Fast walk-forward; 800-match rolling training window",
   "refit_every_matches": 500,
   "training_window": 800,
