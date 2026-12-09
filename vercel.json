@@ -4,16 +4,15 @@
     {"src": "api/gateway.py", "use": "@vercel/python", "config": {"includeFiles": ["api/**", "src/**"]}},
     {"src": "*.html", "use": "@vercel/static"}
   ],
-  "crons": [
-    {"path": "/api/sync-odds", "schedule": "0 5 * * *"},
-    {"path": "/api/generate-forecasts", "schedule": "0 6 * * *"},
-    {"path": "/api/daily-recap", "schedule": "0 7 * * *"},
-    {"path": "/api/paper-bot-loop", "schedule": "0 8 * * *"},
-    {"path": "/api/sync-odds", "schedule": "0 18 * * *"},
-    {"path": "/api/check-alerts", "schedule": "0 12 * * *"},
-    {"path": "/api/collect-results", "schedule": "0 23 * * *"},
-    {"path": "/api/capture-closing-odds", "schedule": "0 19 * * *"}
-  ],
+  "schedules": {
+    "sync-odds": {"schedule": "*/15 10-21 * * *", "path": "/api/sync-odds", "requestMethod": "GET"},
+    "capture-closing-odds": {"schedule": "*/15 10-22 * * *", "path": "/api/capture-closing-odds", "requestMethod": "GET"},
+    "generate-forecasts": {"schedule": "0 6 * * *", "path": "/api/generate-forecasts", "requestMethod": "GET"},
+    "daily-recap": {"schedule": "0 7 * * *", "path": "/api/daily-recap", "requestMethod": "GET"},
+    "paper-bot-loop": {"schedule": "0 8 * * *", "path": "/api/paper-bot-loop", "requestMethod": "GET"},
+    "check-alerts": {"schedule": "0 12 * * *", "path": "/api/check-alerts", "requestMethod": "GET"},
+    "collect-results": {"schedule": "0 23 * * *", "path": "/api/collect-results", "requestMethod": "GET"}
+  },
   "routes": [
     {"src": "/api/(.*)", "dest": "/api/gateway.py"},
     {"handle": "filesystem"},
