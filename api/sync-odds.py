@@ -140,6 +140,34 @@ def record_miss(samples, event, odds_event, metrics, reason):
     })
 
 
+def find_best_fixture(sport_events, claimed, odds_event):
+    """Return (event, metrics) for the best matching fixture, else a near miss."""
+    best = None
+    near = None
+    for event in sport_events:
+        if event["id"] in claimed:
+            continue
+        metrics = match_metrics(event, odds_event)
+        if metrics["matched"]:
+            rank = (metrics["home_score"] + metrics["away_score"], -metrics["delta_minutes"])
+            if best is None or rank > best[0]:
+                best = (rank, event, metrics)
+            continue
+        same_kickoff = metrics["delta_minutes"] <= NEAR_MISS_MINUTES
+        names_match = metrics["home_score"] >= 0.5 and metrics["away_score"] >= 0.5
+        partial_names = metrics["home_score"] >= 0.5 or metrics["away_score"] >= 0.5
+        reason = None
+        if names_match and not same_kickoff:
+            reason = "kickoff_delta"
+        elif same_kickoff and partial_names and not names_match:
+            reason = "name_mismatch"
+        if reason and near is None:
+            near = (event, metrics, reason)
+    if best is not None:
+        return best[1], best[2], None
+    return None, None, near
+
+
 @app.get("/api/sync-odds")
 def sync_odds():
     api_key = os.environ.get("THE_ODDS_API_KEY", "")
@@ -151,31 +179,27 @@ def sync_odds():
         events = [e for e in events if e.get("source") == "football_data_org" and e.get("active") and e.get("kickoff_at") and now < datetime.fromisoformat(e["kickoff_at"].replace("Z", "+00:00")) < now + timedelta(days=14)]
         saved_live = saved_history = matched = fixtures_saved = near_misses = 0
         unmatched_samples = []
-        requested = set()
+        by_sport = {}
         for event in events:
             sport_key = SPORT_KEYS.get(event["competition"])
-            if not sport_key or sport_key in requested:
-                continue
-            requested.add(sport_key)
+            if sport_key:
+                by_sport.setdefault(sport_key, []).append(event)
+        for sport_key, sport_events in by_sport.items():
             params = urllib.parse.urlencode({"apiKey": api_key, "regions": "eu", "markets": "h2h", "oddsFormat": "decimal"})
             try:
                 with urllib.request.urlopen(f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds?{params}", timeout=25) as response:
                     odds_events = json.load(response)
             except urllib.error.HTTPError as exc:
                 return jsonify({"ok": False, "error": f"odds_api_http_{exc.code}", "sport_key": sport_key, "details": exc.read().decode(errors="replace")[:300]}), 502
+            claimed = set()
             for odds_event in odds_events:
-                metrics = match_metrics(event, odds_event)
-                if not metrics["matched"]:
-                    same_kickoff = metrics["delta_minutes"] <= NEAR_MISS_MINUTES
-                    names_match = metrics["home_score"] >= 0.5 and metrics["away_score"] >= 0.5
-                    partial_names = metrics["home_score"] >= 0.5 or metrics["away_score"] >= 0.5
-                    if names_match and not same_kickoff:
+                event, metrics, near = find_best_fixture(sport_events, claimed, odds_event)
+                if event is None:
+                    if near:
                         near_misses += 1
-                        record_miss(unmatched_samples, event, odds_event, metrics, "kickoff_delta")
-                    elif same_kickoff and partial_names and not names_match:
-                        near_misses += 1
-                        record_miss(unmatched_samples, event, odds_event, metrics, "name_mismatch")
+                        record_miss(unmatched_samples, near[0], odds_event, near[1], near[2])
                     continue
+                claimed.add(event["id"])
                 matched += 1
                 try:
                     upsert_odds_fixture(event, odds_event, sport_key)
@@ -205,7 +229,7 @@ def sync_odds():
                 if history_rows:
                     request_json("historical_match_odds?on_conflict=match_date,league,home_team,away_team,market,bookmaker,odds_type", method="POST", payload=history_rows)
                     saved_history += len(history_rows)
-        return jsonify({"ok": True, "events_processed": len(events), "events_matched": matched, "odds_fixtures_saved": fixtures_saved, "live_odds_saved": saved_live, "historical_prediction_rows_saved": saved_history, "near_misses": near_misses, "near_miss_samples": unmatched_samples})
+        return jsonify({"ok": True, "events_processed": len(events), "sports_requested": len(by_sport), "events_matched": matched, "odds_fixtures_saved": fixtures_saved, "live_odds_saved": saved_live, "historical_prediction_rows_saved": saved_history, "near_misses": near_misses, "near_miss_samples": unmatched_samples})
     except RuntimeError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
