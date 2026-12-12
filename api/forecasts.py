@@ -45,6 +45,7 @@ MAX_PLAUSIBLE_PROBABILITY = 0.85
 MIN_HISTORY_FOR_FITTING = 50
 MAX_ODDS_AGE_HOURS = 6
 DISPLAY_ODDS_MAX_AGE_HOURS = 24
+DISPLAY_BOOKMAKER = "winamax_fr"
 
 PROFILES = {
     "prudent": {
@@ -163,10 +164,45 @@ def latest_complete_odds(rows):
     return best
 
 
+def attach_display_odds(forecasts, odds_ids):
+    # Display-only bookmaker prices from display_odds_v1. Never used for bet
+    # selection, and a failure here must never break the forecasts page.
+    try:
+        since = datetime.now(timezone.utc) - timedelta(
+            hours=DISPLAY_ODDS_MAX_AGE_HOURS
+        )
+        rows = supabase_request(
+            "display_odds_v1?select=odds_event_id,market,odds,captured_at"
+            "&bookmaker=eq." + DISPLAY_BOOKMAKER
+            + "&odds_event_id=in.(" + ",".join(sorted(set(odds_ids.values()))) + ")"
+            "&captured_at=gte." + quote(since.isoformat())
+        )
+        grouped = {}
+        for row in rows:
+            entry = grouped.setdefault(row["odds_event_id"], {})
+            entry[row["market"]] = float(row["odds"])
+            current = entry.get("captured_at")
+            if current is None or parse_datetime(row["captured_at"]) > parse_datetime(current):
+                entry["captured_at"] = row["captured_at"]
+        for forecast in forecasts:
+            entry = grouped.get(odds_ids.get(str(forecast.get("event_id"))))
+            if entry and all(m in entry for m in ("home", "draw", "away")):
+                forecast["bookmaker_odds"] = {
+                    "bookmaker": DISPLAY_BOOKMAKER,
+                    "captured_at": entry["captured_at"],
+                    "home": entry["home"],
+                    "draw": entry["draw"],
+                    "away": entry["away"],
+                }
+    except Exception:
+        return
+
+
 def attach_market_odds(forecasts):
     # Informational display only: never used for bet selection.
     for forecast in forecasts:
         forecast["market_odds"] = None
+        forecast["bookmaker_odds"] = None
 
     event_ids = sorted(
         {str(f["event_id"]) for f in forecasts if f.get("event_id")}
@@ -188,6 +224,8 @@ def attach_market_odds(forecasts):
                 )
         if not odds_ids:
             return
+
+        attach_display_odds(forecasts, odds_ids)
 
         since = datetime.now(timezone.utc) - timedelta(
             hours=DISPLAY_ODDS_MAX_AGE_HOURS
