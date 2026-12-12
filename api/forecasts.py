@@ -2,7 +2,8 @@ import json
 import os
 import urllib.request
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from flask import Flask, jsonify, request
 
 import sys
@@ -43,6 +44,7 @@ MIN_PLAUSIBLE_PROBABILITY = 0.02
 MAX_PLAUSIBLE_PROBABILITY = 0.85
 MIN_HISTORY_FOR_FITTING = 50
 MAX_ODDS_AGE_HOURS = 6
+DISPLAY_ODDS_MAX_AGE_HOURS = 24
 
 PROFILES = {
     "prudent": {
@@ -135,6 +137,75 @@ def fresh_odds(odd, kickoff):
         captured <= kickoff
         and (kickoff - captured).total_seconds() <= MAX_ODDS_AGE_HOURS * 3600
     )
+
+
+def latest_complete_odds(rows):
+    snapshots = {}
+    for row in rows:
+        key = (row["event_id"], row.get("provider"), row["captured_at"])
+        snapshots.setdefault(key, {})[row["market"]] = row["odds"]
+
+    best = {}
+    for (event_id, provider, captured_at), prices in snapshots.items():
+        if not all(market in prices for market in ("home", "draw", "away")):
+            continue
+        current = best.get(event_id)
+        if current is None or parse_datetime(captured_at) > parse_datetime(
+            current["captured_at"]
+        ):
+            best[event_id] = {
+                "provider": provider,
+                "captured_at": captured_at,
+                "home": float(prices["home"]),
+                "draw": float(prices["draw"]),
+                "away": float(prices["away"]),
+            }
+    return best
+
+
+def attach_market_odds(forecasts):
+    # Informational display only: never used for bet selection.
+    for forecast in forecasts:
+        forecast["market_odds"] = None
+
+    event_ids = sorted(
+        {str(f["event_id"]) for f in forecasts if f.get("event_id")}
+    )
+    if not event_ids:
+        return
+
+    try:
+        links = supabase_request(
+            "paper_event_identity_links_v1?select=event_id,odds_external_id"
+            "&event_id=in.(" + ",".join(event_ids) + ")"
+        )
+        odds_ids = {}
+        for link in links:
+            if link.get("odds_external_id"):
+                odds_ids.setdefault(
+                    str(link["event_id"]),
+                    link["odds_external_id"],
+                )
+        if not odds_ids:
+            return
+
+        since = datetime.now(timezone.utc) - timedelta(
+            hours=DISPLAY_ODDS_MAX_AGE_HOURS
+        )
+        rows = supabase_request(
+            "live_odds?select=event_id,market,odds,provider,captured_at"
+            "&event_id=in.(" + ",".join(sorted(set(odds_ids.values()))) + ")"
+            "&market=in.(home,draw,away)"
+            "&captured_at=gte." + quote(since.isoformat())
+            + "&order=captured_at.desc&limit=3000"
+        )
+    except RuntimeError:
+        return
+
+    best = latest_complete_odds(rows)
+    for forecast in forecasts:
+        odds_id = odds_ids.get(str(forecast.get("event_id")))
+        forecast["market_odds"] = best.get(odds_id)
 
 
 @app.get("/api/forecasts")
@@ -278,6 +349,10 @@ def forecasts():
                         ],
                     }
                 )
+
+        attach_market_odds(
+            [item for items in by_version.values() for item in items]
+        )
 
         bets.sort(
             key=lambda bet: bet["expected_value"] * bet["model_probability"],
