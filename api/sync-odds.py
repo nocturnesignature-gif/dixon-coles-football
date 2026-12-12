@@ -54,6 +54,15 @@ TEAM_ALIASES = {
     "feyenoord rotterdam": "feyenoord",
     "psv eindhoven": "psv",
     "bb ergo": "psv",
+    "sv 07 elversberg": "elversberg",
+    "rcd espanyol de barcelona": "espanyol",
+    "rc celta de vigo": "celta vigo",
+    "twente '65": "twente enschede",
+    "angers sco": "angers",
+    "rc strasbourg alsace": "strasbourg",
+    "stade brestois 29": "brest",
+    "racing club de lens": "rc lens",
+    "stade rennais fc 1901": "rennes",
 }
 
 
