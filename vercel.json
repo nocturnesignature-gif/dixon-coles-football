@@ -6,6 +6,7 @@
   ],
   "schedules": {
     "sync-odds": {"schedule": "*/15 10-21 * * *", "path": "/api/sync-odds", "requestMethod": "GET"},
+    "sync-odds-pre-forecast": {"schedule": "45 5 * * *", "path": "/api/sync-odds", "requestMethod": "GET"},
     "capture-closing-odds": {"schedule": "*/15 10-22 * * *", "path": "/api/capture-closing-odds", "requestMethod": "GET"},
     "generate-forecasts": {"schedule": "0 6 * * *", "path": "/api/generate-forecasts", "requestMethod": "GET"},
     "daily-recap": {"schedule": "0 7 * * *", "path": "/api/daily-recap", "requestMethod": "GET"},
