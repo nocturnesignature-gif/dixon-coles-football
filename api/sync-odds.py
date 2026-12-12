@@ -28,6 +28,7 @@ SPORT_KEYS = {
 STOP = {"fc", "cf", "ac", "sc", "as", "ss", "calcio", "1901", "de", "du", "des", "the"}
 SAMPLE_LIMIT = 10
 NEAR_MISS_MINUTES = 120
+DISPLAY_BOOKMAKERS = ("winamax_fr",)
 
 # Provider short labels -> football_data_org wording. Applied to the lowercased,
 # accent-stripped name before tokenisation so multi-word abbreviations collapse.
@@ -135,6 +136,39 @@ def upsert_odds_fixture(event, odds_event, sport_key):
     )
 
 
+def save_display_odds(odds_event, bookmakers):
+    """Store the latest prices of display-only bookmakers.
+
+    These rows go to display_odds_v1, never to live_odds, so validation, CLV
+    and quality views cannot see them. A failure here must not affect the
+    main odds capture.
+    """
+    captured_at = datetime.now(timezone.utc).isoformat()
+    rows = []
+    for key in DISPLAY_BOOKMAKERS:
+        bookmaker = next((b for b in bookmakers if b.get("key") == key), None)
+        market = next((m for m in bookmaker.get("markets", []) if m.get("key") == "h2h"), None) if bookmaker else None
+        if not market:
+            continue
+        prices = {o["name"]: o["price"] for o in market.get("outcomes", [])}
+        for market_name, outcome_name in (("home", odds_event["home_team"]), ("draw", "Draw"), ("away", odds_event["away_team"])):
+            price = prices.get(outcome_name)
+            if price and float(price) > 1:
+                rows.append({"odds_event_id": odds_event["id"], "bookmaker": key, "market": market_name, "odds": price, "captured_at": captured_at})
+    if not rows:
+        return 0
+    try:
+        request_json(
+            "display_odds_v1?on_conflict=odds_event_id,bookmaker,market",
+            method="POST",
+            payload=rows,
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+        )
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return 0
+    return len(rows)
+
+
 def record_miss(samples, event, odds_event, metrics, reason):
     """Keep a bounded sample of near misses; exact misses are far too many."""
     if len(samples) >= SAMPLE_LIMIT:
@@ -187,6 +221,7 @@ def sync_odds():
         events = request_json("football_events_v4?select=id,external_id,source,active,competition,home_team,away_team,home_club_id,away_club_id,kickoff_at&order=kickoff_at.asc&limit=1000")
         events = [e for e in events if e.get("source") == "football_data_org" and e.get("active") and e.get("kickoff_at") and now < datetime.fromisoformat(e["kickoff_at"].replace("Z", "+00:00")) < now + timedelta(days=14)]
         saved_live = saved_history = matched = fixtures_saved = near_misses = 0
+        display_saved = 0
         unmatched_samples = []
         by_sport = {}
         for event in events:
@@ -216,6 +251,7 @@ def sync_odds():
                 except (urllib.error.URLError, TimeoutError, ValueError):
                     pass
                 bookmakers = odds_event.get("bookmakers", [])
+                display_saved += save_display_odds(odds_event, bookmakers)
                 bookmaker = next((b for b in bookmakers if b.get("key") == "pinnacle"), None)
                 if bookmaker is None:
                     bookmaker = bookmakers[0] if bookmakers else None
@@ -238,7 +274,7 @@ def sync_odds():
                 if history_rows:
                     request_json("historical_match_odds?on_conflict=match_date,league,home_team,away_team,market,bookmaker,odds_type", method="POST", payload=history_rows)
                     saved_history += len(history_rows)
-        return jsonify({"ok": True, "events_processed": len(events), "sports_requested": len(by_sport), "events_matched": matched, "odds_fixtures_saved": fixtures_saved, "live_odds_saved": saved_live, "historical_prediction_rows_saved": saved_history, "near_misses": near_misses, "near_miss_samples": unmatched_samples})
+        return jsonify({"ok": True, "events_processed": len(events), "sports_requested": len(by_sport), "events_matched": matched, "odds_fixtures_saved": fixtures_saved, "live_odds_saved": saved_live, "historical_prediction_rows_saved": saved_history, "display_odds_saved": display_saved, "near_misses": near_misses, "near_miss_samples": unmatched_samples})
     except RuntimeError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
