@@ -13,6 +13,7 @@ Document de traçabilité. Il décrit les règles d'évaluation en vigueur et co
 ## Règles d'évaluation en vigueur
 
 - Une prévision par match et par modèle, enregistrée avant le coup d'envoi et jamais recalculée.
+- Sélection de la prévision par match (règle cible, décision du 20 décembre 2026) : la plus ancienne enregistrée avant le coup d'envoi (`earliest_recorded_pre_kickoff_forecast_v1`). `football_quality_summary_v1` fait référence.
 - Référence marché (entrée) : dernier relevé Pinnacle 1X2 complet, capturé au plus tard à l'instant de la prévision et dans les 6 heures qui précèdent. Probabilités sans marge.
 - Clôture (CLV) : dernier relevé 1X2 complet du même bookmaker, capturé après la référence d'entrée et avant le coup d'envoi.
 - Identité des cotes : jointure via `paper_event_identity_links_v1` (vues qualité migrées le 16 décembre 2026).
@@ -34,9 +35,13 @@ Document de traçabilité. Il décrit les règles d'évaluation en vigueur et co
 - Un match annoncé moins de 4 jours avant le coup d'envoi, ou un passage quotidien manqué, ne reçoit pas de prévision dans la nouvelle fenêtre.
 - Le relevé de cotes enregistré dans les métadonnées de chaque prévision (`prediction_odds_snapshot`) peut venir de n'importe quel bookmaker. Il n'alimente pas les vues qualité.
 
+## Décision n°2 : alignement de la sélection de la prévision par match
+
+- **Constat (20 décembre 2026) :** `football_quality_samples_deduplicated_v1`, et donc `validation-health`, retient la prévision la plus récente par match, tout en conservant l'étiquette `earliest_recorded_pre_kickoff_forecast_v1`. `football_quality_summary_v1` retient la plus ancienne. Sur les mêmes 305 matchs, cela donne 1,0338 / 0,6185 (validation-health) contre 1,005 / 0,600 (page publique) en log loss / Brier.
+- **Décision :** la règle cible est la prévision la plus ancienne. La vue dédupliquée et `validation-health` seront alignées dans une PR ou une migration dédiée, après confirmation. Aucune vue n'est modifiée par la PR de documentation.
+
 ## Points ouverts
 
-- Choix de la prévision retenue par match : `football_quality_summary_v1` retient la plus ancienne, tandis que `football_quality_samples_deduplicated_v1` (donc `validation-health`) retient la plus récente tout en conservant l'étiquette `earliest_recorded_pre_kickoff_forecast_v1`. À trancher et à documenter.
-- Source du tableau de bord CLV, vide alors que 23 paires existent dans les vues.
+- Source du tableau de bord CLV (`clv-analytics.py`), vide alors que 23 paires existent dans les vues.
 - Secret en clair dans `football-prospective-pipeline-v1` (code et commande planifiée) : à déplacer dans un secret Supabase et à renouveler.
 - Contenu des workflows `check-alerts`, `paper-bot-loop` et de l'étape `daily-recap` : à relire pour confirmer qu'ils respectent la désactivation des alertes et du paper-trading.
