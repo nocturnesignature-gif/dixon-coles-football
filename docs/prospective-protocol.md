@@ -60,9 +60,25 @@ Document de traçabilité. Il décrit les règles d'évaluation en vigueur et co
 - **Liens à venir :** sur les matchs des 14 jours suivants, 74 sont liés sur 110. Les autres ne sont pas encore listés par l'API de cotes et seront liés aux passages suivants.
 - **Conséquence :** les estimations de délai avant d'atteindre les seuils restent suspendues jusqu'à confirmation de la collecte sur plusieurs jours. Aucune référence marché n'est reconstruite rétroactivement.
 
+## Audit n°1 : tableau de bord CLV (21 décembre 2026)
+
+- **Constat :** `index.html` n'affichait que le champ `summary` de `/api/clv-analytics`, qui regroupe les paires de cotes rattachées à une prévision protégée éligible. Seules 10 prévisions sur 580 sont `eligible` (570 sont `unverified`) et 4 des 10 ont un historique de cotes : le tableau était donc vide. Son message disait que les clôtures n'étaient pas collectées, ce qui est inexact : `historical_match_odds` contient 612 lignes de clôture sur 195 matchs et la route admet 534 paires prix/clôture sur 174 matchs.
+- **Nature de la mesure :** ces 534 paires comparent la première cote capturée à la dernière cote de clôture collectée, par marché et par bookmaker (17 bookmakers pour les cotes initiales, 9 pour les clôtures). C'est une variation de cote descriptive, pas un CLV de modèle : les clôtures sont des étiquettes de collecte, non vérifiées. Elle diffère de la règle du protocole (Pinnacle, relevé 1X2 complet, fenêtre de 6 heures) et ne doit pas être confondue avec les 19 références marché et les 19 clôtures des vues qualité. Une formulation antérieure de ce journal (« 19 paires existent dans les vues ») mélangeait ces deux mesures.
+- **Correctifs :** PR #31, fusionnée le 21 décembre 2026 (commit `2e8d516`). `api/clv-analytics.py` lit la vue `clv_pair_audit_enriched_v1` avec le tri `event_id, market, bookmaker`, clé unique sur les 534 lignes, ce qui évite les doublons et les lignes sautées entre pages de 500. `index.html` affiche la variation de cote historique et, séparément, les paires rattachées à une prévision protégée, avec un libellé exact.
+- **Limites :** code non exécuté avant fusion ; déploiement Vercel, rendu de la page et réponse de la route non vérifiés. Le message du bloc « Mouvements de marché » sur la collecte des clôtures n'a pas été modifié.
+
+## Incident n°2 : jeton en clair dans le pipeline (21 décembre 2026)
+
+- **Constat :** la fonction `football-prospective-pipeline-v1` (version 2, `verify_jwt = false`) comparait le paramètre d'URL `?token=` à une constante écrite dans son code. La tâche `pg_cron` n°11 (`football-prospective-pipeline-5min`, toutes les 5 minutes) transmettait ce même jeton dans l'URL. La fonction ne fait que lire (événements proches du coup d'envoi, cotes Pinnacle de clôture, décomptes de calibration) avec la clé de service, sans rien écrire. La valeur du jeton n'est pas reproduite ici et n'a pas été trouvée dans le dépôt GitHub. Elle est apparue dans des sorties d'outils lors de l'audit : le jeton est réputé compromis.
+- **Correctif :** version 3 de la fonction, déployée le 21 décembre 2026 vers 21 h 12 UTC. La constante est supprimée. L'accès se fait comme dans `live-forecast-shadow-v1` : en-tête `x-sync-secret` égal à `SYNC_SECRET`, ou clé de service en `Bearer`. `verify_jwt` reste à `false`. Le reste du code est identique. La tâche n°11 appelle désormais la fonction sans `?token=`, avec l'en-tête `x-sync-secret` lu dans le Vault (`sync_secret`). L'ancien jeton est refusé depuis le déploiement.
+- **Vérification :** le passage de 21:15 UTC a réussi en HTTP 200 avec la nouvelle authentification, sans réponse 401 observée dans les 20 minutes précédentes.
+- **Résidu :** l'ancien texte de commande reste dans l'historique `cron.job_run_details`. Il est inoffensif puisque le jeton est révoqué.
+- **Retour arrière :** nouveau déploiement. Ne pas redéployer la version 2, qui contient le jeton.
+
 ## Points ouverts
 
-- Source du tableau de bord CLV (`clv-analytics.py`), vide alors que 19 paires existent dans les vues (23 avant l'alignement de la décision n°2).
-- Secret en clair dans `football-prospective-pipeline-v1` (code et commande planifiée) : à déplacer dans un secret Supabase et à renouveler.
+- Vérifier le déploiement Vercel de la PR #31 (rendu du tableau CLV de `index.html`, réponse de `/api/clv-analytics`), celui du correctif de `sync-odds`, et le passage quotidien du 22 décembre 2026 (6 h UTC).
+- 570 prévisions sur 580 sont `unverified` : cause à établir, car elle limite le rattachement des paires de cotes aux prévisions protégées.
+- Message du bloc « Mouvements de marché » de `index.html` sur la collecte des clôtures : à revoir.
+- Défaut ancien de `football-prospective-pipeline-v1` : le décompte des prévisions uniques utilise `r.event_id`, non sélectionné (au plus 1 par modèle). Sans effet tant que la calibration est désactivée. Cette fonction ne produit aucun résultat durable : l'utilité de la tâche n°11 est à reconsidérer.
 - Contenu des workflows `check-alerts`, `paper-bot-loop` et de l'étape `daily-recap` : à relire pour confirmer qu'ils respectent la désactivation des alertes et du paper-trading.
-- Confirmer le déploiement Vercel du correctif de `sync-odds` et le passage quotidien du 22 décembre 2026 (6 h UTC).
