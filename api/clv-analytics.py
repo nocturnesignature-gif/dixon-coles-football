@@ -57,7 +57,7 @@ def analytics():
         history = read_all('historical_match_odds', '*')
         events = read_all('football_events_v4', 'id,external_id')
         forecasts = read_all('football_forecasts_v4', 'id,event_id,eligibility,predicted_at,recorded_at,input_cutoff_at')
-        audit_rows = read_all('clv_pair_audit_enriched_v1', '*', 'event_id.asc')
+        audit_rows = read_all('clv_pair_audit_enriched_v1', '*', 'event_id.asc,market.asc,bookmaker.asc')
         external = {e['id']: e['external_id'] for e in events}
         league_by_event = {}
         for r in history:
