@@ -13,7 +13,7 @@ Document de traçabilité. Il décrit les règles d'évaluation en vigueur et co
 ## Règles d'évaluation en vigueur
 
 - Une prévision par match et par modèle, enregistrée avant le coup d'envoi et jamais recalculée.
-- Sélection de la prévision par match (règle cible, décision du 20 décembre 2026) : la plus ancienne enregistrée avant le coup d'envoi (`earliest_recorded_pre_kickoff_forecast_v1`). `football_quality_summary_v1` fait référence.
+- Sélection de la prévision par match : la plus ancienne enregistrée avant le coup d'envoi (`earliest_recorded_pre_kickoff_forecast_v1`, décision du 20 décembre 2026). Elle est appliquée par `football_quality_summary_v1` et, depuis la migration du 21 décembre 2026, par `football_quality_samples_deduplicated_v1` (donc par `validation-health`).
 - Référence marché (entrée) : dernier relevé Pinnacle 1X2 complet, capturé au plus tard à l'instant de la prévision et dans les 6 heures qui précèdent. Probabilités sans marge.
 - Clôture (CLV) : dernier relevé 1X2 complet du même bookmaker, capturé après la référence d'entrée et avant le coup d'envoi.
 - Identité des cotes : jointure via `paper_event_identity_links_v1` (vues qualité migrées le 16 décembre 2026).
@@ -37,18 +37,32 @@ Document de traçabilité. Il décrit les règles d'évaluation en vigueur et co
 
 ### Limites connues
 
-- Biais de ligue : 19 des 23 références marché au 20 décembre 2026 concernent la Premier League, dont les cotes sont disponibles plus tôt. L'échantillon n'est pas représentatif.
-- Sur ces 23 matchs, la log loss du modèle est de 0,946 contre 0,993 pour le marché. Aucune conclusion n'en est tirée.
+- Biais de ligue : les 19 références marché au 21 décembre 2026 (règle « plus ancienne ») sont toutes en Premier League, dont les cotes sont disponibles plus tôt. L'échantillon n'est pas représentatif.
+- Sur ces 19 matchs, la log loss du modèle est de 0,871 contre 0,940 pour le marché (Brier 0,511 contre 0,560). Aucune conclusion n'en est tirée. Le chiffre du 20 décembre (0,946 contre 0,993 sur 23 matchs) reposait sur la prévision la plus récente et ne doit plus être utilisé.
 - Un match annoncé moins de 4 jours avant le coup d'envoi, ou un passage quotidien manqué, ne reçoit pas de prévision dans la nouvelle fenêtre.
 - Le relevé de cotes enregistré dans les métadonnées de chaque prévision (`prediction_odds_snapshot`) peut venir de n'importe quel bookmaker. Il n'alimente pas les vues qualité.
 
 ## Décision n°2 : alignement de la sélection de la prévision par match
 
-- **Constat (20 décembre 2026) :** `football_quality_samples_deduplicated_v1`, et donc `validation-health`, retient la prévision la plus récente par match, tout en conservant l'étiquette `earliest_recorded_pre_kickoff_forecast_v1`. `football_quality_summary_v1` retient la plus ancienne. Sur les mêmes 305 matchs, cela donne 1,0338 / 0,6185 (validation-health) contre 1,005 / 0,600 (page publique) en log loss / Brier.
-- **Décision :** la règle cible est la prévision la plus ancienne. La vue dédupliquée et `validation-health` seront alignées dans une PR ou une migration dédiée, après confirmation. Aucune vue n'est modifiée par cette documentation. Statut au 20 décembre 2026 : non appliquée.
+- **Constat (20 décembre 2026) :** `football_quality_samples_deduplicated_v1`, et donc `validation-health`, retenait la prévision la plus récente par match, tout en conservant l'étiquette `earliest_recorded_pre_kickoff_forecast_v1`. `football_quality_summary_v1` retenait la plus ancienne.
+- **Décision :** la règle cible est la prévision la plus ancienne.
+- **Statut : appliquée le 21 décembre 2026**, par la migration `align_quality_dedup_earliest_forecast`. La vue est remplacée (`CREATE OR REPLACE VIEW`) avec les mêmes colonnes dans le même ordre. Seul le tri du rang change : `recorded_at, predicted_at, forecast_id` croissants, au lieu de `recorded_at DESC, forecast_id DESC`. Aucune table n'est modifiée.
+- **Vues touchées :** `football_quality_samples_with_closing_v1` (donc `validation-health`) et `football_quality_metrics_by_cohort_v1`.
+- **Effet mesuré sur les 305 matchs évalués :** log loss 1,0338 puis 1,0046, Brier 0,6185 puis 0,6000, références marché 23 puis 19 (toutes Premier League). Les 19 références ont chacune une clôture valide, soit 19 clôtures sur 200 requises (calcul restreint aux 19 matchs, sans passer par la vue complète, dont la lecture dépasse le délai). La vue concorde avec `event_rank = 1` sur les 305 matchs. La prévision retenue change pour 141 matchs, qui ont plusieurs prévisions avant le coup d'envoi (464 prévisions au total).
+- **Correction :** les 23 références marché citées jusqu'au 20 décembre 2026 venaient de la prévision la plus récente. Selon la règle pré-enregistrée, il y en a 19.
+- **Retour arrière :** ré-appliquer la définition précédente de la vue avec `ORDER BY recorded_at DESC, forecast_id DESC` dans le calcul de `forecast_rank`.
+
+## Incident n°1 : collecte des cotes (21 décembre 2026)
+
+- **Constat :** `api/sync-odds.py` lisait `football_events_v4` avec un tri croissant et une limite fixe de 1 000 lignes, sans pagination ni filtre en base. Sur 1 475 lignes, 1 004 étaient passées : la liste à traiter s'érodait à mesure que les matchs se jouaient. Aucune ligne miroir `the_odds_api` n'avait été créée après le 13 décembre 2026. Ces lignes sont requises pour les liens `paper_event_identity_links_v1`. La collecte Pinnacle horaire de Supabase fonctionnait, mais couvrait seulement la Premier League. L'analyse est déduite des données et des effets observés, non d'une trace directe de la route.
+- **Correctif :** PR #29, fusionnée le 21 décembre 2026 (commit `0879eaf`). Seul `api/sync-odds.py` change : filtre en base des matchs `football_data_org` actifs à venir sous 14 jours, pagination par 500, réponse `ok:false`, `no_upcoming_fixtures` et HTTP 502 si zéro match. Risque connu : un workflow en échec lors d'une vraie pause sans match à venir.
+- **Effet observé :** après un déclenchement manuel le 21 décembre 2026 vers 11 h 30 UTC, des lignes `the_odds_api` ont été créées pour six ligues (Premier League 21, Championship 12, Serie A 10, Ligue 1 8, Primera Division 9, Primeira Liga 2). Les relevés Pinnacle couvraient 63 événements sur 90 minutes. Le statut du workflow et le code HTTP de la route n'ont pas pu être lus.
+- **Liens à venir :** sur les matchs des 14 jours suivants, 74 sont liés sur 110. Les autres ne sont pas encore listés par l'API de cotes et seront liés aux passages suivants.
+- **Conséquence :** les estimations de délai avant d'atteindre les seuils restent suspendues jusqu'à confirmation de la collecte sur plusieurs jours. Aucune référence marché n'est reconstruite rétroactivement.
 
 ## Points ouverts
 
-- Source du tableau de bord CLV (`clv-analytics.py`), vide alors que 23 paires existent dans les vues.
+- Source du tableau de bord CLV (`clv-analytics.py`), vide alors que 19 paires existent dans les vues (23 avant l'alignement de la décision n°2).
 - Secret en clair dans `football-prospective-pipeline-v1` (code et commande planifiée) : à déplacer dans un secret Supabase et à renouveler.
 - Contenu des workflows `check-alerts`, `paper-bot-loop` et de l'étape `daily-recap` : à relire pour confirmer qu'ils respectent la désactivation des alertes et du paper-trading.
+- Confirmer le déploiement Vercel du correctif de `sync-odds` et le passage quotidien du 22 décembre 2026 (6 h UTC).
