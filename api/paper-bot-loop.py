@@ -5,6 +5,7 @@ from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 VERSION = 'paper-loop-risk-audit-v3'
+PAPER_TRADING_ENABLED = False
 
 def sb(method, path, payload=None):
     base = os.environ.get('SUPABASE_URL', '').rstrip('/')
@@ -92,6 +93,8 @@ def no_store(response):
 
 @app.route('/api/paper-bot-loop', methods=['GET', 'POST'])
 def loop():
+    if not PAPER_TRADING_ENABLED:
+        return jsonify(ok=True, status='paper_trading_disabled', writes=0, virtual_only=True, reason='prospective_calibration_not_validated', disclaimer='Simulation virtuelle désactivée. Calibration prospective non validée. Aucun pari réel.'), 200
     run_id = str(uuid.uuid4())
     state = {'created': 0, 'skipped': 0, 'rejected': 0, 'already_processed': 0, 'results': [], 'run_id': run_id, 'version': VERSION, 'virtual_only': True, 'writes_scope': 'new_positions'}
     def finish(ok=True, status='executed', code=200):
