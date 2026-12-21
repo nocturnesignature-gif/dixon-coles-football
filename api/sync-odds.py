@@ -29,6 +29,8 @@ STOP = {"fc", "cf", "ac", "sc", "as", "ss", "calcio", "1901", "de", "du", "des",
 SAMPLE_LIMIT = 10
 NEAR_MISS_MINUTES = 120
 DISPLAY_BOOKMAKERS = ("winamax_fr",)
+UPCOMING_DAYS = 14
+PAGE_SIZE = 500
 
 # Provider short labels -> football_data_org wording. Applied to the lowercased,
 # accent-stripped name before tokenisation so multi-word abbreviations collapse.
@@ -78,6 +80,35 @@ def request_json(path, method="GET", payload=None, extra_headers=None):
     with urllib.request.urlopen(req, timeout=30) as response:
         raw = response.read().decode()
         return json.loads(raw) if raw else []
+
+
+def read_upcoming_fixtures(now):
+    """Read active football_data_org fixtures kicking off within the horizon.
+
+    Filtering happens in the database and every page is followed, so the result
+    does not depend on how many past events the table holds. A plain
+    order=kickoff_at.asc&limit=1000 read returns only past events once the table
+    holds 1000 of them.
+    """
+    select = "id,external_id,source,active,competition,home_team,away_team,home_club_id,away_club_id,kickoff_at"
+    horizon = now + timedelta(days=UPCOMING_DAYS)
+    rows, offset = [], 0
+    while True:
+        query = urllib.parse.urlencode([
+            ("select", select),
+            ("source", "eq.football_data_org"),
+            ("active", "eq.true"),
+            ("kickoff_at", "gt." + now.isoformat()),
+            ("kickoff_at", "lt." + horizon.isoformat()),
+            ("order", "kickoff_at.asc,id.asc"),
+            ("offset", str(offset)),
+            ("limit", str(PAGE_SIZE)),
+        ])
+        page = request_json("football_events_v4?" + query)
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            return rows
+        offset += len(page)
 
 
 def normalize(name):
@@ -218,8 +249,10 @@ def sync_odds():
         return jsonify({"ok": False, "error": "missing_the_odds_api_key"}), 500
     try:
         now = datetime.now(timezone.utc)
-        events = request_json("football_events_v4?select=id,external_id,source,active,competition,home_team,away_team,home_club_id,away_club_id,kickoff_at&order=kickoff_at.asc&limit=1000")
-        events = [e for e in events if e.get("source") == "football_data_org" and e.get("active") and e.get("kickoff_at") and now < datetime.fromisoformat(e["kickoff_at"].replace("Z", "+00:00")) < now + timedelta(days=14)]
+        events = read_upcoming_fixtures(now)
+        if not events:
+            # A silent success here hid the loss of all odds capture. Fail loudly.
+            return jsonify({"ok": False, "error": "no_upcoming_fixtures", "events_processed": 0}), 502
         saved_live = saved_history = matched = fixtures_saved = near_misses = 0
         display_saved = 0
         unmatched_samples = []
