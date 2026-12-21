@@ -6,8 +6,8 @@ Document de traçabilité. Il décrit les règles d'évaluation en vigueur et co
 
 - `calibration_validated = false` : le modèle reste expérimental et non validé.
 - `CALIBRATION_BY_OUTCOME_ENABLED = False`.
-- Paris, paper-trading, alertes et génération de candidats désactivés.
-- Cagnottes Alpha et Beta à 1 000,00, non modifiées (`bankrolls_touched = false`).
+- Paris, paper-trading, alertes et génération de candidats désactivés. Pour `paper-bot-loop`, la désactivation est explicite dans le code depuis la PR #33 (voir Incident n°3).
+- Cagnottes Alpha et Beta à 1 000,00 (`bankrolls_touched = false` au sens d'un solde inchangé). Deux positions virtuelles existent depuis le 14 novembre 2026, annulées et remboursées (voir Incident n°3).
 - Aucune reconstruction rétroactive des références marché.
 
 ## Règles d'évaluation en vigueur
@@ -74,11 +74,23 @@ Document de traçabilité. Il décrit les règles d'évaluation en vigueur et co
 - **Vérification :** le passage de 21:15 UTC a réussi en HTTP 200 avec la nouvelle authentification, sans réponse 401 observée dans les 20 minutes précédentes.
 - **Résidu :** l'ancien texte de commande reste dans l'historique `cron.job_run_details`. Il est inoffensif puisque le jeton est révoqué.
 - **Retour arrière :** nouveau déploiement. Ne pas redéployer la version 2, qui contient le jeton.
+- **Traçabilité :** consigné par la PR #32, fusionnée le 21 décembre 2026 (commit `abfe82d`), avec l'audit n°1.
+
+## Incident n°3 : garde-fou de paper-bot-loop (21 décembre 2026)
+
+- **Constat :** `api/paper-bot-loop.py` ne vérifiait pas l'état de validation. Seuls l'authentification (`CRON_SECRET` ou jeton administrateur) et le filtre `match_already_started` limitaient la création de positions virtuelles (3 au plus par appel), à partir des `strategy_candidates` au statut `eligible`. Deux candidats périmés sont dans ce statut (Serie A et Bundesliga, matchs du 8 novembre 2026, créés le 14 novembre 2026). Aucune tâche `pg_cron` n'appelle la route. `vercel.json` la planifie à 8 h UTC sous la clé `schedules` et non `crons` : l'exécution n'est pas confirmée. Le workflow GitHub du même nom lance `python api/paper-bot-loop.py`, qui ne démarre aucun serveur.
+- **Historique :** le 14 novembre 2026 à 21:18 UTC, deux positions de 100,00 ont été placées sur des matchs déjà commencés (Alpha, cote 2,07 ; Beta, combiné de cote 3,8709). Elles ont été annulées à 23:11:54 UTC par un audit temporel, avec remboursement et `profit_loss = 0`. `paper_position_settlements_v1` est vide. Les deux cagnottes valent 1 000,00, sans exposition ouverte, avec `realized_pnl = 0`.
+- **Correctif :** PR #33, fusionnée le 21 décembre 2026 (commit `5977dd3`). Seul `api/paper-bot-loop.py` change : `PAPER_TRADING_ENABLED = False` et retour HTTP 200 `paper_trading_disabled` (`writes: 0`) avant toute authentification ou lecture en base. Retour arrière : remettre l'indicateur à `True` ou annuler le commit.
+- **Limites :** code non exécuté avant fusion ; déploiement Vercel non vérifié. `api/paper-bot.py` (`/api/paper-bot/simulate`) et `src/paper_settlement.py` (routes de règlement) ne sont pas audités.
+- **Écart non expliqué :** les portefeuilles ont `initial_bankroll = 10000` et `current_bankroll = 1000,00`. Le journal `paper_bot_activity_log` ne contient que 2 lignes, du 14 novembre 2026. Leurs `updated_at` datent du 21 novembre 2026 vers 14 h UTC, sans trace dans le journal. La cause n'est pas établie.
 
 ## Points ouverts
 
-- Vérifier le déploiement Vercel de la PR #31 (rendu du tableau CLV de `index.html`, réponse de `/api/clv-analytics`), celui du correctif de `sync-odds`, et le passage quotidien du 22 décembre 2026 (6 h UTC).
-- 570 prévisions sur 580 sont `unverified` : cause à établir, car elle limite le rattachement des paires de cotes aux prévisions protégées.
+- Vérifier le déploiement Vercel des PR #31 (tableau CLV, réponse de `/api/clv-analytics`) et #33 (réponse `paper_trading_disabled`), celui du correctif de `sync-odds`, et le passage quotidien du 22 décembre 2026 (6 h UTC).
+- Auditer `api/paper-bot.py` et `src/paper_settlement.py` (routes d'écriture et de règlement).
+- Expliquer l'écart `initial_bankroll` (10 000) contre `current_bankroll` (1 000,00), sans modifier les cagnottes.
+- Lire `api/index.py` : `/api/daily-recap` est absente de la table `MODULES` de `gateway.py` et `api/daily-recap.py` n'existe pas. Si la route n'est pas gérée, l'étape du workflow quotidien échoue.
+- Vérifier si Vercel exécute la clé `schedules` de `vercel.json`.
+- 570 prévisions sur 580 sont `unverified` : cause à établir.
 - Message du bloc « Mouvements de marché » de `index.html` sur la collecte des clôtures : à revoir.
-- Défaut ancien de `football-prospective-pipeline-v1` : le décompte des prévisions uniques utilise `r.event_id`, non sélectionné (au plus 1 par modèle). Sans effet tant que la calibration est désactivée. Cette fonction ne produit aucun résultat durable : l'utilité de la tâche n°11 est à reconsidérer.
-- Contenu des workflows `check-alerts`, `paper-bot-loop` et de l'étape `daily-recap` : à relire pour confirmer qu'ils respectent la désactivation des alertes et du paper-trading.
+- Défaut ancien de `football-prospective-pipeline-v1` : le décompte des prévisions uniques utilise `r.event_id`, non sélectionné (au plus 1 par modèle). Sans effet tant que la calibration est désactivée. L'utilité de la tâche n°11 est à reconsidérer.
