@@ -46,6 +46,8 @@ MIN_HISTORY_FOR_FITTING = 50
 MAX_ODDS_AGE_HOURS = 6
 DISPLAY_ODDS_MAX_AGE_HOURS = 24
 DISPLAY_BOOKMAKER = "winamax_fr"
+# Bets stay disabled until prospective calibration is validated.
+BETS_ENABLED = False
 
 PROFILES = {
     "prudent": {
@@ -167,6 +169,7 @@ def latest_complete_odds(rows):
 def attach_display_odds(forecasts, odds_ids):
     # Display-only bookmaker prices from display_odds_v1. Never used for bet
     # selection, and a failure here must never break the forecasts page.
+    # Returns a status string so that a failure is visible instead of silent.
     try:
         since = datetime.now(timezone.utc) - timedelta(
             hours=DISPLAY_ODDS_MAX_AGE_HOURS
@@ -195,11 +198,14 @@ def attach_display_odds(forecasts, odds_ids):
                     "away": entry["away"],
                 }
     except Exception:
-        return
+        app.logger.warning("display_odds_v1 read failed", exc_info=True)
+        return "unavailable"
+    return "ok"
 
 
 def attach_market_odds(forecasts):
     # Informational display only: never used for bet selection.
+    # Returns the display odds status for the response.
     for forecast in forecasts:
         forecast["market_odds"] = None
         forecast["bookmaker_odds"] = None
@@ -208,7 +214,9 @@ def attach_market_odds(forecasts):
         {str(f["event_id"]) for f in forecasts if f.get("event_id")}
     )
     if not event_ids:
-        return
+        return "no_events"
+
+    display_status = "not_attempted"
 
     try:
         links = supabase_request(
@@ -223,9 +231,9 @@ def attach_market_odds(forecasts):
                     link["odds_external_id"],
                 )
         if not odds_ids:
-            return
+            return "no_links"
 
-        attach_display_odds(forecasts, odds_ids)
+        display_status = attach_display_odds(forecasts, odds_ids)
 
         since = datetime.now(timezone.utc) - timedelta(
             hours=DISPLAY_ODDS_MAX_AGE_HOURS
@@ -238,12 +246,14 @@ def attach_market_odds(forecasts):
             + "&order=captured_at.desc&limit=3000"
         )
     except RuntimeError:
-        return
+        app.logger.warning("odds links or live_odds read failed", exc_info=True)
+        return display_status
 
     best = latest_complete_odds(rows)
     for forecast in forecasts:
         odds_id = odds_ids.get(str(forecast.get("event_id")))
         forecast["market_odds"] = best.get(odds_id)
+    return display_status
 
 
 @app.get("/api/forecasts")
@@ -331,6 +341,9 @@ def forecasts():
             if forecast["quality_flag"] != "ok":
                 continue
 
+            if not BETS_ENABLED:
+                continue
+
             for market, outcome in (
                 ("home", "Domicile"),
                 ("draw", "Nul"),
@@ -388,7 +401,7 @@ def forecasts():
                     }
                 )
 
-        attach_market_odds(
+        display_status = attach_market_odds(
             [item for items in by_version.values() for item in items]
         )
 
@@ -452,11 +465,7 @@ def forecasts():
                 "profile": profile_key,
                 "profile_label": profile["label"],
                 "calibration": {
-                    "method": (
-                        "per_outcome_logistic"
-                        if len(history) >= MIN_HISTORY_FOR_FITTING
-                        else "legacy_high_probability_shrinkage"
-                    ),
+                    "method": "raw_probabilities_no_calibration",
                     "history_rows": len(history),
                     "maximum_expected_value": MAX_EXPECTED_VALUE,
                     "plausible_probability_range": [
@@ -469,6 +478,12 @@ def forecasts():
                     "maximum_daily_exposure_fraction": 0.05,
                     "maximum_odds_age_hours": MAX_ODDS_AGE_HOURS,
                 },
+                "bets_status": (
+                    "enabled"
+                    if BETS_ENABLED
+                    else "disabled_pending_validation"
+                ),
+                "display_odds_status": display_status,
                 "leagues": leagues,
                 "bets": bets,
                 "double_chance": [],
