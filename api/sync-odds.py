@@ -1,4 +1,5 @@
 """Capture prospective opening odds into live_odds and historical_match_odds."""
+import hmac
 import json
 import os
 import re
@@ -242,8 +243,39 @@ def find_best_fixture(sport_events, claimed, odds_event):
     return None, None, near
 
 
+def caller_auth_status():
+    """Classify the caller without rejecting anything (log-only mode).
+
+    Secrets are only compared, never logged or returned.
+    """
+    sync_secret = os.environ.get("SYNC_SECRET", "")
+    cron_secret = os.environ.get("CRON_SECRET", "")
+    supplied = request.headers.get("x-sync-secret", "")
+    bearer = request.headers.get("Authorization", "")
+    bearer = bearer[7:] if bearer.startswith("Bearer ") else ""
+    if sync_secret and supplied and hmac.compare_digest(supplied.encode(), sync_secret.encode()):
+        return "sync_secret_valid"
+    if cron_secret and bearer and hmac.compare_digest(bearer.encode(), cron_secret.encode()):
+        return "cron_secret_valid"
+    if supplied or bearer:
+        return "credential_invalid"
+    return "unsigned"
+
+
+def log_caller():
+    try:
+        app.logger.warning(
+            "sync-odds caller auth=%s user_agent=%s",
+            caller_auth_status(),
+            request.headers.get("User-Agent", "")[:80],
+        )
+    except Exception:
+        app.logger.warning("sync-odds caller classification failed")
+
+
 @app.get("/api/sync-odds")
 def sync_odds():
+    log_caller()
     api_key = os.environ.get("THE_ODDS_API_KEY", "")
     if not api_key:
         return jsonify({"ok": False, "error": "missing_the_odds_api_key"}), 500
