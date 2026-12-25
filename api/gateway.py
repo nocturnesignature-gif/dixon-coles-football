@@ -1,5 +1,7 @@
 """Single WSGI deployment entrypoint; existing API modules are imported, not built separately."""
 import importlib.util
+import hmac
+import os
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -55,9 +57,20 @@ def no_store(response):
     response.headers['Cache-Control'] = 'no-store'
     return response
 
+def train_new_leagues_authorized():
+    sync_secret = os.environ.get('SYNC_SECRET', '')
+    cron_secret = os.environ.get('CRON_SECRET', '')
+    supplied = request.headers.get('x-sync-secret', '').encode('utf-8')
+    bearer = request.headers.get('Authorization', '').encode('utf-8')
+    if sync_secret and hmac.compare_digest(supplied, sync_secret.encode('utf-8')):
+        return True
+    return bool(cron_secret) and hmac.compare_digest(bearer, ('Bearer ' + cron_secret).encode('utf-8'))
+
 @app.before_request
 def dispatch():
     path = request.path.rstrip('/')
+    if path == '/api/train-new-leagues' and not train_new_leagues_authorized():
+        return jsonify(ok=False, error='unauthorized'), 403
     if path == '/api/check-alerts':
         return jsonify(ok=True, status='alerts_disabled', alerts=[], reason='prospective_calibration_not_validated', guardrails={'bets':'disabled','accumulators':'disabled','notifications':'disabled','recommendations':'disabled'})
     if path == '/api/bets' and request.method != 'GET':
