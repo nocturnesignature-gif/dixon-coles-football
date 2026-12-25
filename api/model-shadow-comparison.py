@@ -1,5 +1,6 @@
 """Read-only shadow comparison between stored model versions; never activates betting."""
 import json
+import logging
 import os
 import urllib.error
 import urllib.request
@@ -7,6 +8,7 @@ from statistics import mean
 from flask import Flask, jsonify
 
 app = Flask(__name__)
+log = logging.getLogger(__name__)
 
 
 def read_view(name, order):
@@ -18,8 +20,12 @@ def read_view(name, order):
     for offset in range(0, 100000, 1000):
         url = f'{base}/rest/v1/{name}?select=*&order={order}&limit=1000&offset={offset}'
         req = urllib.request.Request(url, headers={'apikey': key, 'Authorization': f'Bearer {key}', 'Accept': 'application/json'})
-        with urllib.request.urlopen(req, timeout=30) as response:
-            page = json.load(response)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                page = json.load(response)
+        except Exception as exc:
+            log.error('read_view_failed view=%s type=%s%s', name, type(exc).__name__, f' status={exc.code}' if isinstance(exc, urllib.error.HTTPError) else '')
+            raise
         if not isinstance(page, list):
             raise ValueError('invalid_upstream_payload')
         rows.extend(page)
@@ -115,6 +121,8 @@ def model_shadow_comparison():
     except RuntimeError:
         return jsonify(ok=False, error='missing_supabase_config'), 500
     except urllib.error.HTTPError as exc:
+        log.error('route_failed route=/api/model-shadow-comparison type=HTTPError status=%s', exc.code)
         return jsonify(ok=False, error='shadow_comparison_upstream_http_error', upstream_status=exc.code), 502
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError):
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError) as exc:
+        log.error('route_failed route=/api/model-shadow-comparison type=%s', type(exc).__name__)
         return jsonify(ok=False, error='shadow_comparison_upstream_unavailable'), 502
