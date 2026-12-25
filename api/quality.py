@@ -7,7 +7,7 @@ from statistics import mean
 from flask import Flask, jsonify
 
 app = Flask(__name__)
-POLICY = 'latest_recorded_pre_kickoff_forecast_v1'
+POLICY = 'earliest_recorded_pre_kickoff_forecast_v1'
 POST_FIX_SUFFIX = '-home-advantage-fix-v1'
 
 def read_view(name, order):
@@ -82,7 +82,7 @@ def quality():
         counts = {'evaluated_forecasts': len(samples), 'distinct_matches': len(samples), 'model_versions': len({r['model_version'] for r in samples}), 'excluded_forecasts': len(raw) - len(samples), 'raw_evaluated_forecasts': len(raw), 'pre_fix_excluded_matches': len(all_samples) - len(samples)}
         return jsonify(ok=True, status='experimental_unvalidated', calibration_validated=False, post_fix_filter=POST_FIX_SUFFIX, counts=counts, summary=summary, cohorts=cohorts, cohort_summary=cohort_summary, samples=normalized_samples, selection_policy=POLICY, probabilities='raw', limitations=[
             'Metrics are restricted to model runs suffixed ' + POST_FIX_SUFFIX + ' (post home-advantage normalisation fix); earlier forecasts remain in the database but are excluded from these metrics at query level only.',
-            'One latest recorded valid pre-kickoff forecast per event, selected from football_quality_samples_v1. Raw history is preserved.',
+            'One earliest recorded valid pre-kickoff forecast per event, selected by football_quality_samples_deduplicated_v1 (earliest_recorded_pre_kickoff_forecast_v1). Raw history is preserved.',
             'The selection policy is retrospective on historical matches and does not establish prospective validation.',
             'Cohorts are assigned after global event deduplication; they need not cover the same matches and are not a paired model comparison.',
             'Legacy without a generator is a provenance category, not an automatic anomaly label.',
