@@ -18,8 +18,14 @@ jobs:
       - name: Call odds synchronization endpoint
         env:
           APP_URL: ${{ secrets.APP_URL || 'https://paris-predictions.vercel.app' }}
+          SYNC_SECRET: ${{ secrets.SYNC_SECRET }}
         run: |
+          if [ -z "$SYNC_SECRET" ]; then
+            echo "Missing GitHub secret SYNC_SECRET"
+            exit 1
+          fi
           response=$(curl -sS --fail-with-body --max-time 180 \
+            -H "x-sync-secret: $SYNC_SECRET" \
             -w '\n%{http_code}' \
             "$APP_URL/api/sync-odds")
           echo "$response"
