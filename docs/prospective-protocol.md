@@ -126,6 +126,13 @@ Lecture seule de la base, sans écriture ni migration. Les lectures de `strategy
 - **Limites :** workflow non exécuté ; l'existence du secret `SYNC_SECRET` dans le dépôt n'a pas été vérifiée (le workflow quotidien le requiert aussi).
 - **Retour arrière :** annuler le commit.
 
+## Correctif n°7 : étiquette de sélection de la qualité (25 décembre 2026)
+
+- **PR #41 (commit `c980307`) :** `api/quality.py` et `quality.html` changent ensemble. `POLICY` et le texte de la page passent de `latest_recorded_pre_kickoff_forecast_v1` à `earliest_recorded_pre_kickoff_forecast_v1`, car la route lit `football_quality_samples_deduplicated_v1`, qui retient la prévision la plus ancienne depuis le 21 décembre 2026. La page rejette toute autre valeur : les deux fichiers doivent changer ensemble. Aucun calcul, filtre ni garde-fou n'est modifié.
+- **Limites :** code non exécuté avant fusion ; déploiement Vercel non vérifié. **Retour arrière :** annuler le commit.
+- **Périmètre du bilan à 98 matchs (lecture seule du 25 décembre 2026) :** `api/quality.py` ne garde que les versions suffixées `-home-advantage-fix-v1`, après le dédoublonnage. Sur 307 matchs retenus, 98 ont une prévision retenue post-correctif (log loss 0,9752, Brier 0,5798, 20 références marché) et 209 une autre version (log loss 1,0180, Brier 0,6094, aucune référence marché). Les moyennes pondérées redonnent 1,004 et 0,600. Parmi les 209, 98 ont aussi une prévision post-correctif, plus récente et non retenue par la règle « plus ancienne ». Les deux périmètres ne se comparent pas directement.
+- **HTTP 502 de `quality.html` :** non diagnostiqué. La page appelle en parallèle `/api/prediction-quality`, `/api/validation-health`, `/api/matching-diagnostics` et `/api/model-shadow-comparison` ; l'un d'eux échoue. La route qualité renvoie 502 sur erreur ou délai de lecture Supabase (30 s par requête). Journaux Vercel non lus : la connexion est refusée pour l'équipe `diabyyaakouba-5710`.
+
 ## Points ouverts
 
 - Vérifier le déploiement Vercel des PR #33 (réponse `paper_trading_disabled`), #35 (`bets_status`, `display_odds_status`) et #36 (lignes de journal), puis lire les journaux Vercel de `/api/sync-odds` pour obtenir la répartition des appelants.
@@ -138,6 +145,7 @@ Lecture seule de la base, sans écriture ni migration. Les lectures de `strategy
 - Lire la fin de `api/index.py` (lecture tronquée) et aligner l'étiquette `method` de sa copie du handler ; corriger `calibration_applied: True` dans `api/strategies.py`.
 - Identifier ce qui a arrêté les relevés `live_odds` de dix fournisseurs le 14 décembre 2026 ; lire l'historique des exécutions du workflow `daily-odds-and-prospective.yml`.
 - Vérifier si Vercel exécute la clé `schedules` de `vercel.json`.
+- Rétablir la connexion Vercel (équipe `diabyyaakouba-5710`, tous les projets), puis lire les journaux des quatre routes appelées par `quality.html` pour établir la cause du HTTP 502 et vérifier le déploiement de la PR #41.
 - 570 prévisions sur 580 sont `unverified` : cause à établir.
 - Message du bloc « Mouvements de marché » de `index.html` sur la collecte des clôtures : à revoir.
 - Défaut ancien de `football-prospective-pipeline-v1` : le décompte des prévisions uniques utilise `r.event_id`, non sélectionné (au plus 1 par modèle). Sans effet tant que la calibration est désactivée. L'utilité de la tâche n°11 est à reconsidérer.
