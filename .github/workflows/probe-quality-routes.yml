@@ -1,0 +1,27 @@
+name: Probe quality routes (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe read-only quality routes
+        env:
+          BASE_URL: https://paris-predictions.vercel.app
+        run: |
+          set +e
+          for route in validation-health matching-diagnostics; do
+            : > body.txt
+            result=$(curl -sS --max-time 60 -o body.txt -w '%{http_code} %{time_total}s' "$BASE_URL/api/$route")
+            echo "route=/api/$route status_and_time=${result:-curl_failed}"
+            echo -n 'excerpt: '
+            head -c 300 body.txt | tr '\n' ' '
+            echo
+          done
+          exit 0
