@@ -1,7 +1,9 @@
 -- Regle de cloture independante de la reference marche d'entree.
--- NON APPLIQUEE : a appliquer seulement apres revue et accord explicite.
+-- APPLIQUEE en production le 26 decembre 2026 (migration Supabase
+-- closing_independent_of_entry), puis fusionnee dans main (commit 1706e36).
 -- Remplace football_quality_samples_with_closing_v1 (CREATE OR REPLACE VIEW).
--- Memes 48 colonnes, meme ordre, memes types. Seule la CTE closing change.
+-- Memes 48 colonnes, meme ordre, memes types (empreinte f78ce90c..., inchangee).
+-- Seule la CTE closing change.
 --
 -- Ancienne regle : cloture cherchee seulement si market_provider existe
 --   (fournisseur du dernier snapshot capte dans les 6 h avant la prevision)
@@ -10,6 +12,10 @@
 --   predicted_at < captured_at < kickoff_at et captured_at >= kickoff_at - 15 min,
 --   avec odds > 1 et exactement 3 lignes (home, draw, away).
 -- La reference d'entree (entry_*, market_*) est inchangee.
+--
+-- Verification post-application (26 decembre 2026) : 308 lignes, 85 clotures
+-- (20 avant), les 20 clotures d'origine identiques (empreinte 4a49fb8e...),
+-- lecture de la vue en 0,49 s avec le role service_role.
 
 CREATE OR REPLACE VIEW public.football_quality_samples_with_closing_v1 AS
 WITH s AS MATERIALIZED (
